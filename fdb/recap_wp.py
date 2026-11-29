@@ -2,7 +2,7 @@
 
 Model (stdlib + a seeded RNG; nothing fitted beyond per-position spread):
   * Points so far per franchise = the sum of mart_recap_play_points up to that play (it reproduces MFL's reported scores).
-  * Each starter's remaining mean = pregame projection x (his game's seconds remaining / 3600): 1 before kickoff, 0 after the
+  * Each starter's remaining mean = (position-calibrated, see calibration()) pregame projection x (his game's seconds remaining / 3600): 1 before kickoff, 0 after the
     final play; overtime follows its own clock. The projection is the LAST core_mfl_projected_scores snapshot strictly before
     the week's first kickoff; a starter without one gets the mean of his last 4 reported scores, flagged.
   * Remaining spread = per-position SD of weekly reported starter scores (this league, 2023 on) x sqrt(fraction remaining).
@@ -143,7 +143,7 @@ def normal_cdf(x):
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
-def run(league, season, week, fa, fb, conn=None, calibrate=False):
+def run(league, season, week, fa, fb, conn=None, calibrate=True):
     own = conn is None
     conn = conn or connect_ro()
     ko = first_kickoff(conn, season, week)
@@ -358,10 +358,10 @@ def main(argv=None):
     ap.add_argument("--a", required=True)
     ap.add_argument("--b", required=True)
     ap.add_argument("--out", default=None)
-    ap.add_argument("--calibrate", action="store_true", help="scale each position's projection by its measured reported/projected ratio (earlier weeks)")
+    ap.add_argument("--raw", action="store_true", help="use MFL's projections as published (default: scaled per position by the measured reported/projected ratio of earlier weeks; Turon chose this 2026-11-28)")
     a = ap.parse_args(argv)
-    rows, summary = run(a.league, a.season, a.week, a.a, a.b, calibrate=a.calibrate)
-    out = Path(a.out) if a.out else config.ROOT / "output" / "recap" / (f"{a.league}_{a.season}_w{a.week}" + ("_cal" if a.calibrate else ""))
+    rows, summary = run(a.league, a.season, a.week, a.a, a.b, calibrate=not a.raw)
+    out = Path(a.out) if a.out else config.ROOT / "output" / "recap" / (f"{a.league}_{a.season}_w{a.week}" + ("_raw" if a.raw else ""))
     write(rows, summary, out)
     conn = connect_ro()
     nm = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM core_mfl_franchises WHERE league_id = ? AND season = ?", (a.league, a.season))}
