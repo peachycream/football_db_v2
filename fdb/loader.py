@@ -299,7 +299,7 @@ def load(conn: sqlite3.Connection, loader: Loader, scope: Scope, apply: bool = F
                            (loader.id, scope.label, rec.path, rec.sha256, len(rows)))
         load_id = cur.lastrowid
         conn.execute(f"DELETE FROM {loader.table} WHERE {where}", params)
-        sql = f"INSERT INTO {loader.table} ({', '.join(cols)}, load_id) VALUES ({', '.join('?' * (len(cols) + 1))})"
+        sql = f"INSERT INTO {loader.table} ({', '.join(chr(34) + c + chr(34) for c in cols)}, load_id) VALUES ({', '.join('?' * (len(cols) + 1))})"
         try:
             conn.executemany(sql, ([_cast(full.get(c), decl[c], c) for c in cols] + [load_id]
                                    for full in ({**r, **loader.derive(r)} for r in rows)))
