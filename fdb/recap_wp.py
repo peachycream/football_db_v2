@@ -180,7 +180,7 @@ def run(league, season, week, fa, fb, conn=None, calibrate=True):
         starters.append({"f": r["f"], "mfl_id": r["mfl_id"], "name": r["name"], "pos": r["pos"], "mu": float(mu), "src": src,
                          "sd": sd.get(r["pos"], 0.0), "game": gid if gid in clocks else None, "sign": 1 if r["f"] == fa else -1})
     # scoring plays (one entry per game/play, both franchises)
-    ev = conn.execute("""SELECT franchise_id f, mfl_id, game_id, play_id, event, points, qtr, game_seconds_remaining g, time_of_day, "desc" d
+    ev = conn.execute("""SELECT franchise_id f, mfl_id, game_id, play_id, event, points, units, qtr, game_seconds_remaining g, time_of_day, "desc" d
                          FROM mart_recap_play_points WHERE league_id = ? AND season = ? AND week = ? AND franchise_id IN (?, ?)""",
                       (league, season, week, fa, fb)).fetchall()
     names = {s["mfl_id"]: s["name"] for s in starters}
@@ -188,11 +188,12 @@ def run(league, season, week, fa, fb, conn=None, calibrate=True):
     for r in ev:
         k = (r["game_id"], r["play_id"])
         p = plays.setdefault(k, {"game": r["game_id"], "play_id": r["play_id"], "qtr": r["qtr"], "g": r["g"], "tod": r["time_of_day"],
-                                 "desc": r["d"], "d": 0.0, "parts": defaultdict(float), "events": defaultdict(list)})
+                                 "desc": r["d"], "d": 0.0, "parts": defaultdict(float), "events": defaultdict(list), "units": defaultdict(float)})
         sign = 1 if r["f"] == fa else -1
         p["d"] += sign * r["points"]
         p["parts"][(r["f"], r["mfl_id"])] += r["points"]
         p["events"][(r["f"], r["mfl_id"])].append(r["event"])
+        p["units"][(r["f"], r["mfl_id"], r["event"])] += r["units"]
     # an instant for every play: its own time_of_day, else the nearest earlier snap of the same game (by play_id)
     play_t = {}
     for gid, (ts, gs) in clocks.items():
@@ -258,17 +259,27 @@ def run(league, season, week, fa, fb, conn=None, calibrate=True):
         who = "; ".join(f"{names.get(m, m)} ({','.join(sorted(set(e)))}) {p['parts'][(f, m)]:+.2f}" for (f, m), e in p["events"].items())
         rows.append({"kind": "play", "t": p["t"], "game_id": p["game"], "play_id": p["play_id"], "qtr": p["qtr"], "cum_a": round(cum_a, 2),
                      "cum_b": round(cum_b, 2), "wp_a": pa, "wp_b": pb, "tie": pt, "swing": pa - xa, "who": who, "desc": p["desc"],
-                     "points": round(p["d"], 2)})
+                     "points": round(p["d"], 2), "gsr": p["g"],
+                     "parts": [{"f": f, "mfl_id": m, "name": names.get(m, m), "pts": v,
+                                "events": {e: p["units"][(f, m, e)] for e in sorted(set(p["events"][(f, m)]))}}
+                               for (f, m), v in p["parts"].items()]})
     # window boundaries: the instant each slot's last game ends (a slot = same gameday and kickoff hour bucket as in 18a)
     slot_of = {}
     for g in conn.execute("SELECT game_id, gameday, gametime FROM core_schedule WHERE season = ? AND week = ? AND season_type = 'REG'", (season, week)):
         h = int(g["gametime"].split(":")[0])
         slot_of[g["game_id"]] = f"{g['gameday']} {'early' if h < 15 else ('late' if h < 19 else 'night')}"
     ends = defaultdict(float)
+    starts = {}
     for g in games:
         ts, gs = clocks[g]
         if ts:
             ends[slot_of.get(g, "?")] = max(ends[slot_of.get(g, "?")], ts[-1])
+            starts[slot_of.get(g, "?")] = min(starts.get(slot_of.get(g, "?"), ts[0]), ts[0])
+    kick_et = {}
+    for g in conn.execute("SELECT game_id, gameday, gametime FROM core_schedule WHERE season = ? AND week = ? AND season_type = 'REG'", (season, week)):
+        s = slot_of.get(g["game_id"])
+        if s and (s not in kick_et or g["gametime"] < kick_et[s][1]):
+            kick_et[s] = (g["gameday"], g["gametime"])
     for slot, t_end in sorted(ends.items(), key=lambda kv: kv[1]):
         done = [r for r in rows if r["kind"] == "play" and r["t"] <= t_end]
         ca, cb = (done[-1]["cum_a"], done[-1]["cum_b"]) if done else (0.0, 0.0)
@@ -304,6 +315,7 @@ def run(league, season, week, fa, fb, conn=None, calibrate=True):
         "winner": winner, "winner_min_wp_incl_pregame": min(r[wcol] for r in rows),
         "winner_min_wp_in_play": min(r[wcol] for r in rows if r["kind"] != "pregame"),
         "winner_min_at": next((r["desc"] or r["who"]) for r in rows if r["kind"] != "pregame" and r[wcol] == min(x[wcol] for x in rows if x["kind"] != "pregame"))[:120],
+        "windows": [{"slot": s, "t0": starts[s], "t1": e, "kickoff_et": " ".join(kick_et.get(s, ("", "")))} for s, e in sorted(ends.items(), key=lambda kv: kv[1])],
         "window_boundaries": [(r["who"], round(r["cum_a"], 2), round(r["cum_b"], 2), round(r["wp_a"], 4)) for r in rows if r["kind"] == "window_end"],
         "top_swings": [{"who": r["who"], "desc": (r["desc"] or "")[:100], "swing": round(r["swing"], 4), "wp_after": round(r["wp_a"], 4), "points": r["points"]} for r in swings],
         "lead_changes": sum(1 for x, y in zip([r for r in rows if r["kind"] == "play"], [r for r in rows if r["kind"] == "play"][1:])
