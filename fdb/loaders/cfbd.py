@@ -22,7 +22,7 @@ class CfbdSeasonLoader(Loader):
     source = "cfbd"
     ext = "json"
     grain = "season"
-    season_range = (2025, 2026)
+    season_range = (2016, 2026)   # Phase 15b: backfill for the prospect model (config.FIRST_SEASON = 2016 is the effective start)
     path = ""
     min_rows = 1
 
@@ -120,12 +120,12 @@ class PlayerUsageLoader(CfbdSeasonLoader):
             if unknown:
                 raise ValueError(f"usage has keys the table lacks: {sorted(unknown)}")
             row = {**{k: v for k, v in r.items() if k != "usage"}, **{f"usage_{k}": u.get(k) for k in USAGE_KEYS}}
-            key = (row["season"], row["id"], row["team"])
+            key = (row["season"], row["id"], row["team"], row.get("position"))   # a player listed at two positions has a usage row for each (Phase 15b)
             old = best.get(key)
             if old is None:
                 best[key] = row
                 continue
-            # CFBD lists some players twice, identical except an empty `conference` (37 of 5,029 in 2026).
+            # CFBD lists some players twice at the SAME position, identical except an empty `conference` (37 of 5,029 in 2026).
             # Collapse only that; a duplicate that differs in any number is a source problem.
             strip = lambda x: {k: v for k, v in x.items() if k != "conference"}
             if strip(old) != strip(row):
@@ -175,4 +175,82 @@ class RosterLoader(CfbdSeasonLoader):
         return fails
 
 
-LOADERS = (PlayerSeasonLoader, PlayerUsageLoader, RosterLoader)
+def _nested_json(r):
+    h = r.get("hometownInfo")
+    return {**r, "hometownInfo": json.dumps(h, sort_keys=True) if h is not None else None}
+
+
+class DraftPicksLoader(CfbdSeasonLoader):
+    """Phase 15e-3. One call a draft year. `hometownInfo` (nested) is kept as JSON text; `year` is checked equal to the request."""
+    id = "cfbd.draft_picks"
+    endpoint = "draft_picks"
+    table = "core_cfbd_draft_picks"
+    path = "/draft/picks"
+    season_range = (2017, 2026)
+    min_rows = 200   # 253-262 a year (7 rounds); 2022 had 262
+    warn_new_fields = False
+
+    def parse(self, payload):
+        data = self._rows(payload)
+        return sorted({k for r in data for k in r}), [_nested_json(r) for r in data]
+
+    def scope_rows(self, rows, scope):
+        bad = [r for r in rows if r.get("year") != scope.season]
+        if bad:
+            raise ValueError(f"{scope.label}: payload holds draft year {bad[0].get('year')}")
+        return rows
+
+    def checks(self, conn, scope):
+        fails = super().checks(conn, scope)
+        s = scope.season
+        n, hi, lo = conn.execute("SELECT COUNT(*), MAX(overall), MIN(overall) FROM core_cfbd_draft_picks WHERE season = ?", (s,)).fetchone()
+        if n and (lo != 1 or hi != n):
+            fails.append(f"{scope.label}: {n} picks but overall runs {lo}..{hi} (gap or duplicate)")
+        bad = conn.execute("SELECT COUNT(*) FROM core_cfbd_draft_picks WHERE season = ? AND (round NOT BETWEEN 1 AND 7 OR "
+                           "preDraftGrade NOT BETWEEN 1 AND 100)", (s,)).fetchone()[0]
+        if bad:
+            fails.append(f"{scope.label}: {bad} picks with a round outside 1..7 or a grade outside 1..100")
+        dup = conn.execute("SELECT COUNT(*) FROM (SELECT collegeAthleteId FROM core_cfbd_draft_picks WHERE season = ? AND collegeAthleteId "
+                           "IS NOT NULL GROUP BY collegeAthleteId HAVING COUNT(*) > 1)", (s,)).fetchone()[0]
+        if dup:
+            fails.append(f"{scope.label}: {dup} college athlete ids drafted twice in one year")
+        graded = conn.execute("SELECT COUNT(preDraftGrade) FROM core_cfbd_draft_picks WHERE season = ?", (s,)).fetchone()[0]
+        if n and graded < 0.6 * n:
+            fails.append(f"{scope.label}: only {graded} of {n} picks carry a pre-draft grade")
+        return fails
+
+
+class RecruitingPlayersLoader(CfbdSeasonLoader):
+    """Phase 15e-3. One call a recruiting class. `athleteId` is blank for some recruits; the join to the roster is `recruitIds` on `id`."""
+    id = "cfbd.recruiting_players"
+    endpoint = "recruiting_players"
+    table = "core_cfbd_recruiting_players"
+    path = "/recruiting/players"
+    season_range = (2012, 2022)
+    extra_seasons = (2012, 2013, 2014, 2015)   # below config.FIRST_SEASON: a 2017-2019 draftee was recruited in 2013-2015
+    min_rows = 1500   # 4,413 in the 2020 class
+    warn_new_fields = False
+
+    def parse(self, payload):
+        data = self._rows(payload)
+        ids = [r["id"] for r in data]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"{self.id}: a recruit id appears twice in one class")
+        return sorted({k for r in data for k in r}), [_nested_json(r) for r in data]
+
+    def scope_rows(self, rows, scope):
+        bad = [r for r in rows if r.get("year") != scope.season]
+        if bad:
+            raise ValueError(f"{scope.label}: payload holds class {bad[0].get('year')}")
+        return rows
+
+    def checks(self, conn, scope):
+        fails = super().checks(conn, scope)
+        bad = conn.execute("SELECT COUNT(*) FROM core_cfbd_recruiting_players WHERE season = ? AND (stars NOT BETWEEN 0 AND 5 OR "
+                           "rating NOT BETWEEN 0 AND 1 OR ranking < 1)", (scope.season,)).fetchone()[0]
+        if bad:
+            fails.append(f"{scope.label}: {bad} recruits with stars outside 0..5, a rating outside 0..1 or a ranking below 1")
+        return fails
+
+
+LOADERS = (PlayerSeasonLoader, PlayerUsageLoader, RosterLoader, DraftPicksLoader, RecruitingPlayersLoader)

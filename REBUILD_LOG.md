@@ -825,6 +825,328 @@ Kickoff: `PHASE14_PROMPT.md` (numbered 14: Phases 12 and 13 are the alerts phase
 ### Gate after schemas 038-040 and the route-tree change (2026-10-15)
 `fdb rebuild` x2 -> identical content hash `573faad2bb8ae55f4f1d9e7125a7e41e711420a7c2da51425eb68fb0cb416987`, 0 network calls. An earlier pair on 2026-10-14 FAILED (the live DB was left untouched) and was wrongly reported as passed: the exit code read was `tail`'s. Cause: the dashboard route-tree check on week 5 (405 targets vs nflverse 976; FTN had charted 9 of 15 games, partially), which also failed the first unattended weekly run (2026-10-14 05:00 ET, everything else ok). Fix: while a season's NEWEST week has any uncharted FTN game its floor is waived (the ceiling stays) and it is reported as pending; older weeks must agree in full.
 
+
+## Phase 15a - IDP prospect model, bridge probe (2026-10-30, Windows)
+Kickoff: `PHASE15A_WINDOWS.md` (plan: `PHASE15_PROMPT.md`, cloud half of 15a). Question: does PFF NCAA `player_id` equal the NFL `pff_id` for drafted defenders? Measured by exact id only; no name selected or confirmed any match. Script: `ops/phase15a_bridge.py` (read-only; `--list-disagreements`, `--list-missing`).
+
+### Verdict: BRIDGE CLEARS THE FLOOR. PFF NCAA `player_id` == NFL `pff_id`; PFF is the college source for the model.
+Population: 1,148 drafted defenders 2017-2025 (`side = 'D'`); 1,145 have a `gsis_id` and a `players.pff_id`.
+| | drafted | NCAA defense row, any season | season before the draft (feature season) | both facets, feature season |
+|---|---|---|---|---|
+| all | 1,148 | **1,137 (99.0%)** | **1,121 (97.6%)** | 1,081 (94.2%) |
+| 2017 / 18 / 19 | 130 / 128 / 129 | 128 / 125 / 127 | 128 / 123 / 127 | 121 / 118 / 124 |
+| 2020 / 21 / 22 | 124 / 133 / 129 | 124 / 133 / 128 | 123 / 120 / 128 | 120 / 111 / 124 |
+| 2023 / 24 / 25 | 130 / 120 / 125 | 129 / 118 / 125 | 129 / 118 / 125 | 122 / 116 / 125 |
+By position group (any season / feature season): CB 202 (99.0 / 98.0%), DB 133 (98.5 / 97.0), DT 228 (98.7 / 96.5), EDGE 185 (98.9 / 98.9), LB 256 (99.6 / 98.4), S 144 (99.3 / 96.5). The lowest cell is the 2021 class at 90.2% for the feature season (13 of its 133 have an NCAA row in an earlier season but none in 2020; not investigated, 2020 was the COVID-shortened season).
+Group labels are for reporting only (DE=EDGE, DT/DL/NT=DT, OLB/ILB/LB=LB, S/SAF=S, CB, DB); `DB` (133) and `SAF` are not separable by the draft table, and the EDGE/LB split for `OLB` is ambiguous. Grouping is a 15d decision, from `players.position`/PFF NFL position, never names.
+
+**Exact-key validation (PFF NCAA `draft_season` vs `draft_picks.season`):** 3,642 NCAA rows for the 1,137 matched players: **3,642 agree, 0 disagree, 0 unset**. 1,121/1,121 feature-season rows agree. PFF sets `draft_season` on every college row of a drafted player.
+**Reverse checks (NCAA ids that equal an NFL `pff_id` of someone outside the population):**
+- 328 NCAA ids belong to drafted players outside the population: 229 offensive players who played defense in college and 97 defenders drafted after 2025 (2 of the 328 are not in either count; not investigated). PFF `draft_season` minus `draft_picks.season`: 0 for every one of the 326 the difference query returned.
+- 1,503 NCAA ids belong to NFL humans not in `draft_picks` (undrafted free agents). PFF also sets `draft_season` for them (their pro entry class): minus `players.rookie_season` = 0 for 1,441, -1 for 45, -2 for 9, -3/-4/-5 for 6, +1 for 2. None inconsistent with one id space; my first version of this check expected 0 matches with a set year and was wrong about PFF (undrafted players carry a `draft_season`).
+- No NFL human is reached by more than one NCAA id.
+**Not bridged (11 of 1,148):** 3 have no `gsis_id` in `draft_picks` (and so no `pff_id`): 2017 DT, 2023 DT, 2024 DB. 8 have a `pff_id` but no PFF NCAA defense row in any loaded season (2017 EDGE, 2018 DT/EDGE/S, 2019 CB/LB, 2022 DB, 2024 CB; ids `00-0033964, 00-0034760, 00-0034285, 00-0034413, 00-0035598, 00-0034987, 00-0037747, 00-0039789`). Not verified why; PFF NCAA may not chart every sub-FBS school. They are not a bridge failure: no id disagreed.
+**Combine (exact `pfr_id`, `combine.season` = draft year):** 939/1,148 (81.8%) joined; 40-yd time present for 728 (63.4%); by class 70.0-89.5% joined, 48.0% (2025) to 75.4% (2017) with a 40. By group: pct 40-yd EDGE 59.5, LB 63.7, DT 61.4, CB 70.8, S 61.8, DB 62.4. Matches the cloud measurement. Source erratum found: combine `pfr_id` `EdwaMi01` appears in 2013 with `draft_year` 2019 (and in 2019); the join is therefore on `combine.season = draft_picks.season` as well. It is outside the loader's 2016+ duplicate check by design (2013); not loosened.
+
+### PFF NCAA era drift and history depth
+- Probed 2014, 2015, 2016, 2019 (defense and pass rush), after the 2025 contract: **no missing and no new field** in any season. So no era drift in field names.
+- Depth: full-coverage from **2014** (defense 6,180 rows; pass rush 4,635). 2013: 1,663 / 1,180; 2012: 526 / 390; 2010: 563 / 391 (sparse, not FBS-wide); 2007: 0. v2 loads **2016-2026** because `config.FIRST_SEASON = 2016` bounds every loader; a 2014-2015 load would need that constant changed (not done: the 2017 class's feature season is 2016). The earlier college seasons of the 2017 class (2014-2015) are therefore not available; this limits "any season" features, not the feature season.
+- Loaded: defense and pass rush, 2016-2026 (11 scopes each). Rows: defense 6,892 / 6,877 / 7,852 / 9,593 / 7,935 / 11,159 / 11,412 / 11,736 / 11,830 / 12,536 / 11,778 (2026, in season); pass rush 4,960 / 4,913 / 5,662 / 6,936 / 5,879 / 8,246 / 8,266 / 8,486 / 8,497 / 9,000 / 8,377. About 36-40 PFF reads in total: 20 for the load (2025 was cached), 16 for the era and depth probes (2007, 2010, 2012-2016, 2019, both facets), and a few from a dry run that was stopped early.
+
+### Built / changed
+| Piece | Where |
+|---|---|
+| nflverse `draft_picks` + `combine` loaders (snapshot, `weekly = true`) | `fdb/loaders/nflverse_draft.py`, schema `046_core_nflverse_draft.sql`, contracts `nflverse.draft_picks.fields`, `nflverse.combine.fields` (recorded from the live files), registry rows `core_nflverse_draft_picks`, `core_nflverse_combine`. Source `to` (last NFL season) is not stored: it is a SQL keyword the framework does not quote and it is an outcome field the model must never read |
+| Loader checks | no repeated `gsis_id` / `pfr_player_id` / `cfb_player_id` on draft picks since 2016; no `pfr_id` twice within one combine season since 2016; combine `draft_year` equals `draft_picks.season` on the exact `pfr_id` join (0 violations). Pre-2016 repeats are the known combine re-entries |
+| PFF NCAA loaders | `season_range` (2014, 2026) on defense and pass rush only (effective start 2016); `early_min_rows` for seasons <= 2018 (defense 5,000, pass rush 3,500; they chart fewer players) and named `season_floor` for 2020 (defense 7,500, pass rush 5,500; COVID season) instead of a looser tolerance; errata `NO_FRANCHISE_ERRATA = {(2017, 42928)}`: PFF lists one 2017 defender with no team ("Unknown 42928", 268 snaps), skipped by id, any other row without `franchise_id` fails the load. Registry `seasons = "2016-"` for the two tables |
+| Tests | `tests/test_phase15a.py`: 14 tests (loader checks, registry ownership, contracts, season ranges, errata, era floors) |
+
+### Gate
+- Both nflverse tables and both PFF NCAA tables loaded; idempotent (`fdb check --loader ...` all four IDEMPOTENT, last scope); `weekly = true`; registry updated; contracts recorded from live responses. 538 tests OK (was 524). Snapshot before the first write: `database/pre_phase15a_20261030.db`.
+- **`fdb rebuild` x2 identical: MET, with a hold.** The first rebuild (no holds) failed on three 2026 wk6-7 checks in loaders this phase did not touch: `nflverse.ftn_charting` wk7 (`2026_07_DAL_PHI` not charted), `pff.pass_rush_week` wk6 (player 174971) and wk7 (player 100612) with wins > opportunities > pass-rush snaps, `ftn.participation` wk7 (game 7125 has plays but no participation). The live weekly job already ended `failed` on 2026-10-28. At Turon's direction ("create without week 6-7 for now") `fdb/rebuild.py` got `REBUILD_HOLDS`: those three loaders' 2026 REG weeks 6-7 are not replayed, each with its reason, reported as HELD (2 scopes each) - not loosened or half-loaded. Result: rebuild 1 exit 0, rebuild 2 exit 0, 0 network calls both, identical content hash `4bcc8396fa2754ba173a0e85979f20c6c27d587d6a2e7c929f7f2738a953d3e7`; live DB swapped in (snapshot `pre_rebuild_20261031T002143...db`). Consequence: the live DB now lacks those held scopes for those three loaders until the sources settle; remove the `REBUILD_HOLDS` entries then and re-run the weekly job. A rebuild with the entries removed fails today.
+
+### Open / carried forward
+- Discord webhook; Trayanum/Salter overrides; sack-tile gate (unchanged).
+- The rebuild blockers above (three 2026 wk6-7 checks).
+- 15b onward not started. The stored college-to-person mapping (a builder, not a loader) is 15d's job; no mapping written now.
+- Decisions still open for Turon before 15c/15e: outcome label (top-12 / top-24 / PPG, years 1-3 or best of 1-3), CB/S inclusion, treatment of missing 40-yd times (indicator, no imputation), PFF-only college features (CFBD only as a cross-check). The reviewed-candidates question is moot: the exact-key bridge clears 90%.
+
+
+## Phase 15b - IDP prospect model, college history backfill (2026-10-31, Windows)
+Run in the same session as 15a at Turon's explicit direction ("continue with next phase, i override any md"), overriding CLAUDE.md's one-phase-per-session rule.
+
+### Result
+`cfbd.player_season`, `cfbd.player_usage`, `cfbd.roster` and `pff.ncaa_passing/rushing/receiving_season` now load 2016-2024 (plus the existing 2025-2026); defense and pass rush were done in 15a. All eight college tables hold 11 seasons (2016-2026). `config.FIRST_SEASON = 2016` is the effective start (PFF has data from 2014, not loaded). No new facet was added: the defense facet already carries what 15d lists (pass-rush, run-defense and coverage columns); nothing in the PFF facet list was missing.
+
+| table | 2016 / 2017 / 2018 / 2019 / 2020 | 2021 / 2022 / 2023 / 2024 |
+|---|---|---|
+| pff passing | 683 / 694 / 794 / 948 / 757 | 1,102 / 1,118 / 1,144 / 1,137 |
+| pff rushing | 2,085 / 2,143 / 2,450 / 2,892 / 2,373 | 3,413 / 3,439 / 3,523 / 3,547 |
+| pff receiving | 2,911 / 2,943 / 3,374 / 4,057 / 3,374 | 4,747 / 4,831 / 4,870 / 4,866 |
+| cfbd player_season | 81,971 / 85,354 / 89,184 / 87,008 / 61,894 | 89,517 / 109,879 / 105,938 / 108,890 |
+| cfbd player_usage | 3,226 / 3,202 / 3,461 / 3,489 / 2,370 | 3,285 / 4,985 / 4,671 / 4,429 |
+| cfbd roster | 18,041 / 17,894 / 17,902 / 18,732 / 16,423 | 18,633 / 30,388 / 22,365 / 22,794 |
+
+### Era drift and fixes
+- **Field names: no drift.** No loader reported a missing or new field in any of 2016-2024, against the 2025-recorded contracts.
+- **PFF 2020 (COVID season) under the row floors** for passing (757 < 800), rushing (2,373 < 2,500), receiving (3,374 < 3,500): named `season_floor` entries (700 / 2,200 / 3,000) with the reason, not a looser tolerance. Same pattern as 15a's defense and pass rush.
+- **CFBD usage 2021-2024 failed**: a player listed at two positions on one team has a usage row for each (35 keys in 2021, 78 in 2024, 3 and 26 of them with different numbers), and the table's key `(season, id, team)` could not hold both. Fixed at the key: migration `047_cfbd_usage_position_key.sql` rebuilds `core_cfbd_player_usage` with `UNIQUE (season, id, team, position)` (copy, not RENAME, because SQLite's RENAME checks dependent views); the loader keys on position. Same-position duplicates that differ beyond `conference` still fail. `mart_devy_usage` takes `MAX` per `(season, id)`, so a two-position player shows the larger share (the view is unchanged).
+- CFBD usage is offense-only (QB/RB/WR/TE); it is loaded for completeness and is not an input to the IDP model.
+- Plausibility checks (games <= 17, completions <= attempts, usage shares 0..1, heights/weights) ran in every load and passed.
+
+### Gate
+- Row counts above; plausibility checks passed; idempotent: re-applying 2020 and 2024 for all six loaders left the DB hash unchanged; `fdb check --loader` IDEMPOTENT for all six (last scope).
+- `weekly = true` kept on all six (Rule 11: in-season refresh; final seasons come from cache because `raw_is_final` is true before the current season).
+- `fdb rebuild` x2: exit 0 both, 0 network calls both, identical content hash `43154b9dd776ee15d22d436f615a75eb1a119c0a90c4b612141708c898478f4e`, equal to the live DB hash. Still using `REBUILD_HOLDS` for 2026 wk6-7 (see 15a); not touched.
+- 541 tests OK (539 after the 15a rebuild-hold test, plus two 15b tests in `tests/test_phase15a.py`). Snapshot before the first write: `database/pre_phase15b_20261031.db`.
+- Budget: 27 PFF reads (3 facets x 9 seasons) and 33 CFBD calls (27 loads, 4 usage re-fetches after the failed parse saved no raw file, 2 inspection calls of the position duplicates).
+
+### Open / carried forward
+- Unchanged: Discord webhook, Trayanum/Salter overrides, sack-tile gate, the `REBUILD_HOLDS` entries.
+- 15c (NFL outcome table) not started. Decisions still open for Turon before 15c/15e: outcome label, CB/S inclusion, missing 40-yd treatment.
+
+
+## Phase 15c - IDP prospect model, NFL outcome table (2026-10-31, Windows)
+Same session as 15a/15b, at Turon's explicit direction. Decisions recorded from Turon: outcome flags top-12 AND top-24; CB and S included; missing 40-yd times stay NULL (15d/15e). Not yet decided: years 1-3 pooled vs best single year (per-year rows are stored, so 15e chooses).
+
+### Built
+- `mart_idp_prospect_outcome` (schema `048`), builder `idp_prospect.outcomes` (`fdb/idp_prospect.py`, registry row, runs in `fdb weekly` with the other builders). One row per drafted defender (`core_nflverse_draft_picks` side D, exact `gsis_id`) per NFL season in years 1-3 that is closed: `games`, `snaps`, `points`, `position_group`, `finish`, `group_players`, `top12`, `top24`, `years_observed` (right-censoring on every row). A year with no defensive snap is a row with games = 0.
+- Points = league 30590's catch-all rules (`fdb/scoring.py`, additive per position) applied to each PLAYER-WEEK's counts from `mart_player_allowed_week` (REG only), summed per season. The league's 2026 rule set is applied to every season so all seasons share one scale. Counts stored, nothing averaged (Rule 4). Finish = rank of season points within the group-season (group = PFF position with the most snaps; ties share the best rank). The draft table's own career columns (games, w_av, def_sacks) are never read.
+- Population: 1,272 drafted defenders, 2016-2025 classes (3 without a `gsis_id` skipped), 3,447 player-years, 2,845 with a snap. Classes 2016-2023 have 3 observed years, 2024 has 2, 2025 has 1. Top-12 / top-24 player-years by group (years with a snap): CB 50/86 of 698, S 33/59 of 462, DE 26/52 of 610, LB 24/49 of 521, DT 18/47 of 554.
+- Checks (roll back on failure): player count equals the drafted-defender count, plausible games/snaps/finish, season and `years_observed` agree with the draft year, finish within the group size, newest class has exactly one observed year. A bare DB with no draft picks builds empty (the rebuild tests' seed).
+
+### Gate: reconciliation against MFL's reported points, 2025 (`ops/phase15c_reconcile.py`, read-only, exact ids)
+League 30590 (the catch-all league): Spearman DT 0.966 (n=194), DE 0.964 (178), LB 0.976 (163), CB 0.968 (182), S 0.966 (154); median reported/predicted 0.91-1.11. **GATE MET (>= 0.95 per position).** League 55757 also passes (0.965-0.977). League 46276 does not (0.85-0.94, reported/predicted 3.4-5.2): a different scoring set, not the catch-all league, so not part of the gate; any league-specific scoring is a read-time job, not this table's.
+
+### Gate: rebuild
+`fdb rebuild` x3 (the third after a test-driven fix to the empty-seed case): all exit 0, 0 network calls, identical content hash `5145bcd4f8f8beb1e514578410ba2b2142b11beb29058e73ccb77d75cb323f87`, equal to the live DB. Still using `REBUILD_HOLDS` (15a). 543 tests OK (two failed on the first full run because the builder refused a bare seed DB; fixed, not loosened).
+
+### Open / carried forward
+- 15d (features mart) not started. Unchanged: Discord webhook, Trayanum/Salter overrides, sack-tile gate, `REBUILD_HOLDS`.
+- `season_is_closed` uses the clock; a season counts as observed once its Super Bowl is final. Rebuilds after the 2026 Super Bowl will add 2026 years; the table is expected to change then.
+
+
+## Phase 15d - IDP prospect model, features mart (2026-10-31, Windows)
+Same session as 15a-15c, at Turon's explicit direction. Missing combine values stay NULL with indicators (Turon's decision), nothing imputed.
+
+### Built
+- `mart_idp_prospect_features` (schema `049`), builder `idp_prospect.features` (`fdb/idp_prospect.py`, registry row, runs in `fdb weekly`). One row per drafted defender (exact `gsis_id`), classes 2017-2026 (2016's feature season, 2015, is not loaded): 1,267 rows, 4 draft picks without a `gsis_id` skipped.
+- Pre-draft only: draft round and overall pick, the draft table's position, `players.pff_position` (the model's grouping field), age at draft (April 25 of the draft year, from `players.birth_date`), height (combine, else `players.height`, with `height_source`), weight (combine only: the NFL-listed weight is in-career), forty / bench / vertical / broad / cone / shuttle, `has_combine` / `has_forty`, college name / conference / tier (P5 / G5 / OTHER by conference name).
+- College: the player's latest PFF NCAA season <= draft_season - 1 (`college_season`, `college_season_gap`), with `college_seasons`, `first_college_season`, `left_censored` (first season is 2016, the first loaded), age at that season, college position, the final season's defense counts (games, snaps by alignment, tackles, assists, missed tackles, TFL, stops, sacks, hits, hurries, pressures, PBU, INT, FF, targets, receptions, coverage yards), the PFF grades stored as given, the pass-rush row (opportunities, wins, snaps, pressures and the true-pass-set versions), and career sums over every loaded season (games, snaps, tackles, TFL, sacks, pressures, pass-rush opportunities and wins). Counts only; per-game and per-snap rates, speed score and snap-weighted pooling are read-time (Rule 4). CFBD is not used (not bridgeable; PFF-only decision 6).
+- Not stored: anything the NFL career produced (the draft table's games / w_av / def_sacks, `players.rookie_season` / `last_season`).
+
+### Coverage (classes 2017-2025, 1,145 players)
+College row 1,137 (99.3%; lowest class 97.7%); played the season before the draft (gap 0) 1,121 (97.9%; a gap of 1 is an injury or COVID-affected year); pass-rush row for that season 1,094; combine row 938 (81.9%); 40-yd time 727 (63.5%); `left_censored` 449 (first college season is 2016, so earlier seasons are unobserved; 128 of 129 in the 2017 class, none from 2023). By draft position group, college row / drafted: CB 200/202, DB 131/132, DT 225/226, EDGE (DE) 183/185, OLB 41/41, LB 214/215, S 143/144. 2026 class: 122 rows, 97 with college rows (the rest have no usable `pff_id` in `players` yet), no combine rows loaded yet. Conference tier over all rows: P5 986, G5 187, OTHER 58, unknown 36.
+| class | rows | college | pass rush | combine | 40-yd |
+|---|---|---|---|---|---|
+| 2017 | 129 | 128 | 121 | 115 | 98 |
+| 2018 | 128 | 125 | 120 | 104 | 87 |
+| 2019 | 129 | 127 | 124 | 108 | 87 |
+| 2020 | 124 | 124 | 121 | 111 | 83 |
+| 2021 | 133 | 133 | 121 | 103 | 89 |
+| 2022 | 129 | 128 | 124 | 103 | 75 |
+| 2023 | 129 | 129 | 122 | 91 | 71 |
+| 2024 | 119 | 118 | 116 | 100 | 77 |
+| 2025 | 125 | 125 | 125 | 103 | 60 |
+
+### Errata
+`ID_CONFLICT_ERRATA = {("WOO547869", 2026)}`: the 2026 draft table gives Peter Woods (Clemson DT, pick 29) the `gsis_id` WOO547869, which `players.csv` holds for a different person (rookie 1980, born 1955, Missouri); joining it gave an age of 70. A drafted player whose players row has a `rookie_season` before the draft is an identity conflict: the players-derived fields (pff_id, pff position, age, college, conference) are dropped, not guessed; draft and combine facts stay. Any conflict outside the named set fails the build. Found by the plausibility check (age 19-30), not loosened.
+
+### Gate
+- No-leakage check (in the builder, rolls back on failure): every college season <= draft_season - 1, `college_season_gap` >= 0, `first_college_season` <= `college_season`; indicator and data agree; games <= 17 and career >= final-season games; age 19-30 and height 60-85 in; every closed class has >= 90% college coverage. All pass.
+- Join coverage per position reported above; `mart_` only, no loader change.
+- `fdb rebuild` x2: exit 0 both, 0 network calls, identical content hash `3bbeee83ff9eb3eecca8dc711dafbfc8f97db4790a50ccb6035825df884b3737`, equal to the live DB. Still using `REBUILD_HOLDS` (15a). 545 tests OK.
+
+### Open / carried forward
+- 15e (model and backtest) not started. Open for 15e: pooled years 1-3 vs best single year as the label; position grouping rule (use `nfl_pff_position` with the draft position as the fallback; hybrid EDGE/LB reported, not hidden). The 15e gate (beat the draft-pick-only baseline on pooled out-of-time Spearman, bootstrap CI excluding zero, per shipped position) was fixed before looking.
+- Unchanged: Discord webhook, Trayanum/Salter overrides, sack-tile gate, `REBUILD_HOLDS`.
+
+
+## Phase 15e - IDP prospect model, backtest (2026-10-31, Windows)
+Same session as 15a-15d. Label chosen by Turon: pooled points per game over years 1-3 with a snap floor, plus the top-12 and top-24 flags. CB and S included. The spec (label, floors, groups, models, folds, the gate) is in the docstring of `ops/phase15e_backtest.py`, committed (`e6bf2e1`) BEFORE the first run. The script is read-only and stores nothing; no schema, builder or loader changed, so the DB and its hash are untouched (`3bbeee83...`).
+
+### Result: THE GATE FAILS AT EVERY POSITION. Ship nothing; the model does not beat the draft-pick baseline.
+Population: 901 drafted defenders in the 2017-2023 classes (all three NFL years observed); 60 excluded for having no defender PFF NFL position; 841 kept: CB 202 (148 with a ppg3 label), EDGE 191 (142), DT 154 (118), LB 157 (101), S 137 (101). The label needs >= 300 defensive snaps over years 1-3 (231 of the 841, 27%, fall below it and have no ppg3). Rolling origin: test class 2020-2023, train on 2017..N-1; pooled out-of-time players EDGE 86, DT 62, LB 50, S 55, CB 93.
+
+Spearman of the prediction against ppg3 (pooled, out of time), baseline 0 = draft slot only, baseline 1 = + age, height, weight, speed score, 40-yd indicator, model M = baseline 1 + college rates and PFF grades:
+| position | B0 pick | B1 | M | lift M-B0 | 95% CI (paired bootstrap, 2,000) | verdict |
+|---|---|---|---|---|---|---|
+| EDGE | 0.523 | 0.516 | 0.443 | -0.079 | [-0.229, +0.071] | do not ship |
+| DT | 0.439 | 0.361 | 0.352 | -0.087 | [-0.280, +0.101] | do not ship |
+| LB | 0.554 | 0.477 | 0.280 | -0.274 | [-0.553, +0.029] | do not ship |
+| S | 0.578 | 0.485 | 0.441 | -0.137 | [-0.340, +0.075] | do not ship |
+| CB | 0.360 | 0.325 | 0.327 | -0.033 | [-0.205, +0.142] | do not ship |
+Every point estimate of the lift is negative and no interval is above zero. The only interval that excludes zero is B1-B0 for S ([-0.200, -0.009]): adding age and athletic to the pick made it worse. Top-12 / top-24 (AUC, Brier) tell the same story: the draft slot alone is as good as or better than M in almost every cell (e.g. top-24 AUC EDGE 0.803 / 0.785 / 0.736, LB 0.731 / 0.702 / 0.691, S 0.785 / 0.794 / 0.773); DT top-12 AUC is the one cell where M is higher (0.871 vs 0.783) on 3 positives, which is noise. M's predicted top-24 probabilities are roughly calibrated (EDGE, S, CB top quintile 0.41 / 0.56 / 0.50 predicted vs 0.33 / 0.62 / 0.50 realised), but calibration does not rescue it: it adds no rank information over the pick. Coefficient signs (M, fit on every labelled player): `log_pick` is the largest coefficient in every group (negative: later pick, lower ppg3). College terms are inconsistent across groups (e.g. tackles per game positive for EDGE and LB, PFF defense grade positive in the four groups where it is among the top eight, PFF tackle grade negative in four of five): treat these as unstable, not as findings.
+
+### What this does and does not say
+- The draft slot already explains most of what a rank model can; PFF college rates and grades did not add out-of-time rank information with 50-93 players per position. The intervals are wide (about 0.3), so the data cannot rule out a small lift either; they rule out the lift the research suggests is worth a page.
+- Limits: small samples; labels of class N-1 finish after draft N (a retrospective backtest); the snap floor drops a quarter of players (27% of the 841; players who never played are covered by the flags but not by the PPG label); PFF college data starts in 2016 so the 2017 class has one observed college season for many; fixed ridge settings, not tuned, by design.
+- Nothing was tuned or re-run after seeing the result. A different spec (other label, other features, a staged position-specific tuning) would be a new pre-registered attempt, not a fix.
+
+### Consequence for the plan
+15f (score the current class, extend `/devy/`) is not ready: the 15e gate says ship nothing, so no model score may be shown. What 15a-15d built stays useful: an exact college-to-NFL bridge, an outcome table and a features mart. Decision for Turon: stop here, or ask for a differently specified attempt, or put a read-only "draft slot + college counts" context table on the page that states plainly that no model beat the draft slot.
+
+### Open / carried forward
+- Unchanged: Discord webhook, Trayanum/Salter overrides, sack-tile gate, `REBUILD_HOLDS`.
+
+### 15e follow-up (Turon's request): which college stats did the successful players share, by position
+`ops/phase15e_profile.py` (read-only, descriptive, not a model or a gate). Same population as the backtest (841 defenders, classes 2017-2023). For each position and flag (top-12 / top-24 in any of years 1-3) and each of 29-30 stats: median for the successful vs the rest, univariate AUC, and the partial Spearman correlation after removing the draft slot, permutation p-value, Benjamini-Hochberg q within position and flag (about 300 stats-position-flag cells were examined, so q is what counts). Counts of successful players: top-12 EDGE 17, DT 10, LB 15, S 21, CB 28; top-24 EDGE 29, DT 21, LB 29, S 40, CB 47.
+- Survive q < 0.10 after the draft slot: **DT top-12: stops per game (median 2.64 vs 1.93) and PFF overall defense grade (91.3 vs 79.0); LB top-12: stops per game (4.35 vs 3.11) and tackles per game (6.75 vs 5.25).** Nothing survives for EDGE, S or CB, and nothing survives for any position at top-24.
+- Near misses, consistent in direction: EDGE top-12 PFF overall defense grade (87.9 vs 80.2; q 0.102), run-defense grade (83.2 vs 72.8; q 0.102), tackle grade, pressure rate (0.170 vs 0.139) and pass-rush win rate (0.153 vs 0.135); EDGE top-24 speed score (115 vs 104) and sacks per game (0.73 vs 0.58), q 0.46.
+- Caveats: 10-28 successful players per cell; the flag ranks by catch-all points, which are tackle-heavy, so the DT and LB tackle/stop findings may describe role and volume, not a skill the draft slot misses; 126-129 of 191 EDGE have a speed score. These are leads for a NEW pre-registered test, not findings; the 15e gate result stands.
+
+
+## Phase 15e-2 - second attempt, block-wise features (2026-10-31, Windows)
+Spec: `PHASE15E2_SPEC.md`, committed unchanged (`b20c805`) BEFORE any number here. Script `ops/phase15e2_backtest.py` (`1cc5ad5`), run once, read-only. Mart extension (`ce8ebbf`, migration `050`): the previous college season's counts and grades (1,071 players), the drafting team's previous-season snaps and depth at the player's group (1,140 players; six PFR team spellings added to `team_aliases`, the join is exact and an unmapped code fails the build). `fdb rebuild` x2 identical, hash `e52d28217db987ba678d2690aaccc02476fca6faebce15532288725f175c23ff`, 0 network calls, 546 tests OK.
+
+### Result: THE PRIMARY TEST FAILS AT EVERY POSITION. Ship nothing. The fuller model is worse than the draft slot, significantly so at LB.
+Primary = Spearman(FULL) - Spearman(draft slot) on pooled out-of-time ppg3 (2020-2023 test classes; EDGE 86, DT 62, LB 50, S 55, CB 93 players), bootstrap p, Holm over five positions:
+| position | draft slot | FULL | lift | 95% CI | p | Holm p | verdict |
+|---|---|---|---|---|---|---|---|
+| EDGE | 0.523 | 0.328 | -0.195 | [-0.389, -0.010] | 0.032 | 0.128 | do not ship |
+| DT | 0.439 | 0.375 | -0.063 | [-0.306, +0.177] | 0.604 | 0.604 | do not ship |
+| LB | 0.554 | 0.219 | -0.335 | [-0.583, -0.086] | 0.005 | 0.025 | do not ship |
+| S | 0.578 | 0.400 | -0.178 | [-0.382, +0.050] | 0.118 | 0.354 | do not ship |
+| CB | 0.360 | 0.244 | -0.117 | [-0.272, +0.052] | 0.177 | 0.354 | do not ship |
+Descriptive ablations (Spearman; not a second chance at the gate): P1 athletic EDGE 0.519, DT 0.324, LB 0.415, S 0.385, CB 0.161; P2 role-specific college stats EDGE 0.492, DT 0.490, LB 0.363, S 0.467, CB 0.425; P3 trajectory 0.210 / 0.400 / 0.275 / 0.576 / 0.259; P4 landing spot 0.487 / 0.406 / 0.511 / 0.571 / 0.331. Only P2 for DT (0.490 vs 0.439) and CB (0.425 vs 0.360) sit above the draft slot, and the intervals (about ±0.15-0.25) do not support a claim. More blocks made it worse, which is the signature of overfitting at 50-90 test players and 60-150 training players per position, not a signal that the blocks are useless. Top-12 / top-24 AUC: FULL is below the draft slot in most cells (e.g. S top-12 0.715 vs 0.806, CB top-12 0.499 vs 0.635); the exceptions (EDGE top-24 0.837 vs 0.806, DT top-12 0.847 vs 0.819 on 3 positives) are inside noise.
+
+### Role diagnostic (descriptive, post-draft quantity, not a feature)
+Spearman of (earlier pick) with ppg3, then controlling for year-1 snaps: EDGE 0.489 -> 0.233, DT 0.420 -> 0.224, LB 0.530 -> 0.332, S 0.552 -> 0.418, CB 0.402 -> 0.224. About 25-55% of the draft slot's rank link to production runs through how many snaps a player gets in year 1 (opportunity), most at EDGE, DT and CB. That is the quantitative reason the points label and the draft slot are so tightly tied; it does not show the college stats are uninformative.
+
+### State of 15e / 15f
+Two pre-registered attempts, both failed. The result stands; nothing was tuned or re-run. 15f (score the current class and extend `/devy/`) is not ready for either attempt. What the DB now holds is useful on its own: an exact college-to-NFL bridge, the outcome table, the features mart with trajectory and landing spot.
+Not tried (each its own decision and spec): splitting the label into role (expected tackles / sacks from snaps, `mart_idp_expected_*`) and finishing; modelling year-1 snaps / starter odds as its own target; adding the 2016 class (load PFF NCAA 2015, a `FIRST_SEASON` decision, about +15% players); fewer, pre-selected features per position.
+
+
+## CFBD endpoint survey (2026-10-31, at Turon's request; nothing loaded)
+Spec fetched from `api-docs.json` (CFBD v5.33.2, 93 paths); account is the Free tier (1,000 calls a month; 241 used before the survey, 709 used after it (the survey and the bridge test took 468); 291 left; resets 2026-11-01 00:00 UTC). Each season-based endpoint was probed at 2004, 2012, 2020 and 2025 with a small filter (team = Alabama, else conference = SEC), then the first non-empty year was bisected. "From" is therefore the first year with data for that filter, not a guarantee for every team; endpoints that returned data at the earliest probe are written "2000 or earlier". Endpoints that need a specific game, player or coach id were not probed.
+- **From 2000 or earlier:** `/teams`, `/teams/fbs`, `/teams/matchup`, `/conferences`, `/conferences/affiliations`, `/stats/season`, `/recruiting/players|teams|groups`, `/ratings/sp`, `/ratings/sp/conferences`, `/ratings/srs`, `/ratings/elo`, `/rankings`, `/lines`, `/games`, `/records`, `/coaches`, `/coaches/seasons`, `/coaches/tenures`.
+- **From 2001-2006:** `/conferences/changes` 2001, `/stats/season/advanced` 2001, `/stats/game/advanced` 2001, `/ppa/teams` 2001, `/ppa/games` 2001, `/drives` 2001, `/roster` 2004, `/stats/game/havoc` 2004, `/ratings/srs/expanded` 2004, `/games/teams` 2004, `/games/players` 2004, `/games/media` 2004, `/calendar` 2004, `/plays` 2005, `/ratings/fpi` 2005, `/stats/player/season` 2006.
+- **From 2010-2016:** `/player/search` 2010, `/plays/stats` 2012 (player-level play stats), `/stats/player/success` 2013, `/stats/player/success/game` 2013, `/player/usage` 2013, `/ppa/players/season` 2013, `/ppa/players/games` 2013, `/metrics/wp/pregame` 2013, `/teams/season/overview` 2014, `/player/returning` 2014, `/playoffs/cfp` 2014, `/playoffs/cfp/games` 2014, `/talent` 2015, `/punting/*` 2015, `/ratings/core` 2016.
+- **From 2019 or later:** `/teams/ats` 2019, `/player/portal` 2021, `/playoffs/cfp/participants` 2021, `/passing/*` and `/rushing/*` (plays, players, teams) 2025 only (newer endpoints).
+- **No year:** `/venues`, `/stats/categories`, `/plays/types`, `/plays/stats/types`, `/ppa/predicted`, `/metrics/fg/ep`, `/draft/teams`, `/draft/positions`.
+- **Not available on the Free tier (HTTP 401):** `/wepa/*` (team, passing, rushing, kicking), `/games/weather`, `/scoreboard`. `/games/schedule` returned 400 (a parameter this survey did not supply). Live play-by-play is off on this tier and was not probed. A few calls returned a transient 503.
+- **`/draft/picks`** (works with `year`; the survey's first filter was wrong): fields `collegeAthleteId`, `nflAthleteId`, `collegeId`, `collegeTeam`, `nflTeam`, `year`, `overall`, `round`, `pick`, `name`, `position`, height, weight, pre-draft grade and rankings. Found with data for 2004 and every probed year after.
+- **A CFBD-to-NFL bridge exists for drafted players** (tested 2017-2025, no names selecting anything): CFBD `/draft/picks` joins nflverse `core_nflverse_draft_picks` on (year, overall pick) for 2,312 of 2,312 picks; the CFBD team name maps to the nflverse team code consistently (33 pairs, at most two per team, i.e. relocations). Of the 1,148 drafted defenders, 1,144 have a positive `collegeAthleteId` and 1,111 of those (96.8%) are in the loaded CFBD tables. `nflAthleteId` matches no nflverse id column (0-1 hits except `pff_id` 89 of 2,565, a coincidence of numeric ranges) and is not used. This reverses 15a's statement that CFBD has no bridge for drafted players. It has not been built (a builder, not a loader, and not in scope here).
+
+## Phase 15e-3 - third attempt, CFBD scouting and recruiting (2026-10-31, Windows)
+Spec `PHASE15E3_SPEC.md` committed unchanged as 9de31eb (Turon approved); code and backtest script committed as bd6a1e5 before the run. One run, seed 15.
+
+### Built
+- Loaders `cfbd.draft_picks` (2017-2026, 10 calls) and `cfbd.recruiting_players` (classes 2012-2022, 11 calls), schema 051, contracts recorded live, idempotent, rebuild replays from raw. `extra_seasons` (new Loader attribute) offers the 2012-2015 recruiting classes below `config.FIRST_SEASON`. About 23 CFBD calls in all (2 probes, the rest loads); the quota had reset at 2026-11-01 00:00 UTC.
+- Bridge builder `idp_prospect.cfbd_bridge` (`fdb/idp_cfbd.py`, mart `mart_idp_prospect_cfbd_bridge`) and the E/F/G columns in the features mart (schema 052; numbering differs from the spec's "051"). Snapshot before the first write: `database/pre_phase15e3_20261031.db`.
+- Recruiting `athleteId` is NOT empty in the loaded data (about 59% in the 2020 class); it is used only to reject: a recruit row naming a different athlete (0 cases).
+
+### Bridge gate: PASSED
+1,265 of 1,267 drafted defenders 2017-2026 get a CFBD athlete id (2 have none: one each in 2018 and 2024); 0 team contradictions. A first run showed 45 "contradictions": my own team table spelled the Rams LAR while the DB's canonical code is LA; fixed in the table, not a tolerance. Recruit found for 834 (66%): 364 have no recruit id on any roster row up to the draft year - 1, 67 name a recruit outside the loaded classes (JUCO or other class years); 0 multi-id, 0 athlete disagreements. Scouting grade present for about 90% (2019 and 2020 least, 82-87%).
+
+### Primary result: FAILED at every position (no tuning)
+PRIMARY = log pick + scouting (grade, position rank, reach, indicator) + recruiting (stars, rating, log rank, indicator); 9 features (the spec's "at most 8" miscounted its own list; the listed features were run). Spearman lift vs draft slot, Holm over five positions:
+
+| Position | n | B0 | PRIMARY | Lift | p | Holm |
+|---|---|---|---|---|---|---|
+| EDGE | 86 | 0.523 | 0.441 | -0.082 | 0.036 | 0.144 |
+| DT | 62 | 0.439 | 0.296 | -0.142 | 0.024 | 0.120 |
+| LB | 50 | 0.554 | 0.433 | -0.121 | 0.116 | 0.348 |
+| S | 55 | 0.578 | 0.501 | -0.077 | 0.173 | 0.348 |
+| CB | 93 | 0.360 | 0.311 | -0.049 | 0.174 | 0.348 |
+
+Every estimate is negative; nothing ships. Descriptive blocks (uncorrected): scouting alone and recruiting alone are also below draft slot at every position (EDGE recruiting -0.071, p 0.010; LB recruiting -0.148, p 0.018), CFBD college counts alone beat draft slot only at CB (+0.024, not significant). Top-12/top-24 AUC does not improve (EDGE top-12 0.769 to 0.648). The scouting grade is nearly the draft slot (Spearman 0.83-0.91 with the pick), so it adds noise, not information. The provenance risk in the spec is moot: no lift to explain.
+
+### Decisions and open
+- Three attempts, three failures at every position: draft slot is hard to beat with 50-93 out-of-time players per position. 15f (score the current class) stays off.
+- Not specced: predicting playing time or starter odds (draft slot's link to ppg3 runs mostly through year-1 snaps, 15e-2), splitting role from finishing, CFBD play-level data (quota), the 2016 class.
+- Rebuild x2: exit 0, 0 network calls, identical content hash `c8e716f330356ed5df7c8652738fe38df437dd2a3561830c34542d338d71985a`, equal to the live DB. 550 tests OK. Nothing pushed.
+
+## Phase 15e-4 - fourth attempt, playing time (2026-11-01, Windows)
+Spec `PHASE15E4_SPEC.md` committed unchanged (`b532647`) BEFORE any number here. Script `ops/phase15e4_backtest.py` (`59fc7c7`), run once, seed 15, read-only; no loader, migration or rebuild. Target `snaps3` (sum of snaps years 1-3, zero years included, no floor); 841 players, test classes 2020-2023.
+
+### Result: THE PRIMARY TEST FAILS AT EVERY POSITION. Ship nothing. Draft-day team context adds no rank information about snaps beyond the draft slot.
+Spearman vs snaps3, PRIMARY-S (log pick + team group snaps and players last season + nickel/dime share + same-class earlier picks at the group) minus draft slot, Holm over five positions:
+| position | n | draft slot | PRIMARY-S | lift | 95% CI | p | Holm p |
+|---|---|---|---|---|---|---|---|
+| EDGE | 117 | 0.628 | 0.618 | -0.010 | [-0.052, +0.034] | 0.589 | 1.000 |
+| DT | 86 | 0.518 | 0.527 | +0.008 | [-0.116, +0.137] | 0.848 | 1.000 |
+| LB | 83 | 0.620 | 0.538 | -0.083 | [-0.155, -0.023] | 0.004 | 0.020 |
+| S | 79 | 0.580 | 0.574 | -0.006 | [-0.080, +0.072] | 0.828 | 1.000 |
+| CB | 127 | 0.560 | 0.495 | -0.064 | [-0.132, +0.001] | 0.054 | 0.216 |
+Descriptive, uncorrected: the college block (P-C, `c_grade_defense`, snaps per game) lifts DT +0.077 (p 0.225), S +0.020, and is below the slot at EDGE, LB and CB (CB -0.051, p 0.043); none supports a claim. A better snaps rank does not carry to points: PRIMARY-S is at or below the slot against points3 and ppg3 in almost every cell. AUC of "900+ snaps in 3 years" is below the slot at every position (EDGE 0.827 to 0.819, LB 0.810 to 0.781, CB 0.770 to 0.733). The narrow EDGE and S intervals (about +-0.05 to +-0.08) mean a lift of 0.10 or more is ruled out there.
+
+### Decisions
+- The draft slot already prices the team situation we can see on draft day. Four attempts (college stats, blocks, CFBD scouting and recruiting, team context) have not beaten it; the "playing time from draft-day information" route is closed for these features. No tuning, no re-run.
+- 15f (score the current class) stays off: no model passed. Untested: post-draft information (free-agent and trade moves, veteran depth), the forward year-N to year-N+1 model, Stage 2 (points per snap given a role), the 2016 class.
+
+## Phase 16a - forward model, year N to year N+1 (2026-11-01, Windows)
+Spec `PHASE16A_SPEC.md` committed unchanged (`238ce9d`) BEFORE any number here. Script `ops/phase16a_backtest.py` (`3c616da`), run once, seed 16, read-only; no loader, migration or rebuild. 4,604 candidates (>= 300 snaps in N, N = 2016-2024); 1 player-season without a gsis_id dropped. Test N = 2021-2024, trained on earlier transitions only; player-cluster bootstrap. The position group "DE" in `fdb.idp_prospect.GROUPS` is the EDGE group of the spec (naming only).
+
+### Result: THE PRIMARY TEST PASSES AT DT, S AND CB; IT FAILS AT DE AND LB.
+Spearman vs `points_next` (league points in N+1, 0 if the player has no row); PRIMARY (8 features) minus B0 (rank by last year's points), Holm over five positions:
+| position | candidates (players) | B0 | PRIMARY | lift | 95% CI | p | Holm p | verdict |
+|---|---|---|---|---|---|---|---|---|
+| DE (EDGE) | 436 (188) | 0.520 | 0.552 | +0.031 | [-0.017, +0.078] | 0.196 | 0.392 | do not ship |
+| DT | 439 (189) | 0.470 | 0.555 | +0.085 | [+0.040, +0.129] | 0.001 | 0.003 | passes |
+| LB | 332 (153) | 0.545 | 0.539 | -0.006 | [-0.067, +0.052] | 0.881 | 0.881 | do not ship |
+| S | 374 (166) | 0.432 | 0.499 | +0.067 | [+0.025, +0.111] | 0.002 | 0.006 | passes |
+| CB | 484 (227) | 0.416 | 0.498 | +0.082 | [+0.044, +0.122] | 0.001 | 0.003 | passes |
+
+### Where the lift comes from (descriptive, uncorrected)
+- Age and experience (P-A, features 4-5 added to the three persistence features): DT +0.050, S +0.055, CB +0.076, DE +0.017, LB -0.012. This block carries the lift. The coefficient on age is negative at every position.
+- Expected-minus-actual tackles and sacks (P-E): +0.032 at CB, +0.018 at DT, about 0 elsewhere. Persistence rebuilt as a ridge (P-S) is at or within 0.02 of B0 everywhere, so the lift is not a refit effect.
+- Top-12 / top-24 AUC (PRIMARY vs last year's points): DT 0.826 -> 0.873 and 0.797 -> 0.878, S 0.695 -> 0.736 and 0.695 -> 0.726, CB 0.712 -> 0.710 and 0.710 -> 0.720; DE and LB at or below B0 (LB 0.843 -> 0.818, 0.797 -> 0.763).
+- Survivors only (players with 300+ snaps again in N+1, against `ppg_next`): PRIMARY above B0 at DE, DT, S, CB (DE 0.523 -> 0.598), below at LB (0.551 -> 0.522).
+- Zero points next season rises with age: 31+ has 0.14 (DE), 0.16 (DT), 0.27 (LB), 0.25 (S), 0.42 (CB) against 0.01-0.06 under 25.
+- Coverage: expected-sack gap covers 0.75 of CB test rows (0.98-1.00 elsewhere); draft year 0.80-0.93.
+
+### Decisions
+- Passing means the gate in the spec passed for DT, S and CB, nothing more. No app tile, no mart and no 15f change has been built; that is its own spec. DE and LB stay on last year's points.
+- The lift is mostly an age and experience curve, not the NFL expected-tackle and expected-sack marts. The marts add a little at CB and DT only.
+- Caveats for the next spec: players recur across test years (the bootstrap is by player, p values are exact only for that scheme); the P-A, P-E and survivors tables are uncorrected.
+
+## Phase 16b Stage 1 - outlook mart (2026-11-01, Windows)
+Spec `PHASE16B_SPEC.md` committed unchanged (`2f5c664`). Builder `idp_outlook.build` (`fdb/idp_outlook.py`, schema 053) freezes the 16a PRIMARY ridge at DT, S and CB; DE and LB get no model and stay on last year's points. Tables: `mart_idp_outlook` (2,578 player-seasons, N = 2021-2025; 322 live rows for N = 2025), `mart_idp_outlook_model` (15 fits: alpha, coefficients, medians, scales), `mart_idp_outlook_exit` (100 age-band rows). Numpy closed-form ridge, parity-tested against sklearn.
+- Parity gate: pooled Spearman reproduces 0.555 / 0.499 / 0.498 (DT / S / CB); row-for-row against the 16a backtest, max abs diff 1.4e-12 over 1,297 rows.
+- Tests: `tests/test_phase16b.py`, 15 tests. Full suite 576 OK. `fdb rebuild` x2: identical content hash `91087f42...fabec`, 0 network calls.
+- Not built: Stage 2 (endpoint `/api/dashboard/outlook`, dashboard tile). Needs Turon's go-ahead and a mockup first.
+
+## Phase 17 build - RAS loader, bridge, feature columns (2026-11-01, Windows)
+Data: ras.football Main Table (Kent Lee Platte's RAS), drafted defenders 2016-2026, 1,404 rows, staged by hand to `data/raw/ras/maintable/all/20261102T021233126419Z.csv` (sha256 `81bb91d2f6f37f4f0d4c8eef6f7dcdca1c910678c9e78677c3a1022ecd2d7883`) via `ops/ras_stage.py`. `data/raw/` is gitignored: BACK THIS FILE UP.
+- Acquisition note: scripted requests to the site returned HTTP 429. They were not evaded (a first attempt with a spoofed user agent was a mistake; stopped). Rows were paged by hand in the browser pane with Turon's explicit permission and passed in checksum-verified chunks.
+- Loader `ras.maintable` (`fetches = False`, not weekly: a hand-staged snapshot, an explicit exception to rule 11). `10YD/20YD/40YD` stored as `YD10/YD20/YD40` (the framework inserts column names unquoted). Known duplicate key (2016, 169) allowed by name; any other duplicate fails.
+- Bridge `idp_prospect.ras_bridge`: exact (draft year, overall pick) join to `core_nflverse_draft_picks`; team, side and duplicate checks may only reject. Scope 2017+ (2016's SDG is not in `team_aliases`; not patched). 1,267 drafted defenders: 1,256 ok, 10 side_contradiction (includes 2021 picks 182/183, likely off by one on the site), 1 no_ras_row, 0 team contradictions; 1,118 with a score. Coverage by class: 2017 123/129, 2018 122/128, 2019 122/129, 2020 84/124, 2021 120/133, 2022 115/129, 2023 117/129.
+- `mart_idp_prospect_features` gained has_ras, ras, ras_yd10, ras_yd20, ras_yd40 (schema 055), with a check that they agree with an accepted bridge row.
+- Tests: `tests/test_phase17.py`, 11 tests.
+- Look before the spec: whole-sample EDGE Spearman with `ppg3`: RAS 0.389, 10-yard -0.287, forty -0.318 (0.232 / -0.180 / -0.190 after draft slot). Disclosed in `PHASE17_SPEC.md`; that look chose the hypothesis.
+- Next: `PHASE17_SPEC.md` is drafted and awaiting approval; the backtest has not been run.
+
+## Flex-position analysis (2026-11-21, Windows)
+`analysis/flex_position/build.py` writes `flex_position.html` (standalone, Chart.js from cdnjs, league filter, min-games and depth sliders, rank-vs-PPG curves). Read-only: it opens `fdb.db` mode=ro and creates the views of `schema/056_mart_mfl_flex.sql` as TEMP views. Migration 056 applied to fdb.db 2026-11-22 (backup `database/pre_flex056_20261122.db`); the script could now read the views directly.
+- Inputs: MFL `starters` (min-max per position plus side totals: flex slots = side total - sum of minimums; a position can take flex only if max > min) and MFL reported `playerScores` PPG (a game = non-zero score), 2026 REG weeks 1-10.
+- Teams = the player POOL (`playerLimitUnit`) / `rostersPerPlayer`, not franchises: 30590 = 16 (conference), 46276 = 12, 55757 = 22/2 = 11, 57653 = 12, 60398 and 60856 = 10.
+- Flex band = ranks past teams x minimum, depth teams x flex slots x slider, capped at (max-min) x teams; unfilled slots count 0 PPG.
+- Not built: Flask/app page; tests; multi-season window.
+- 2026-11-22: builder moved to `fdb/flex_report.py` (reads the 056 views through the DB connection, writes `data/flex_position/flex_position.html`, gitignored). `fdb weekly` rebuilds it after the builders and before reconcile; a failure is a note, never a failed run. `analysis/flex_position/build.py` is a thin wrapper for by-hand runs. Tests: `tests/test_flex_report.py` (2); full suite 578 OK.
+
+## IDP start/sit analysis (2026-11-22, Windows)
+`/idp/` (`app/idp_start.py`, `fdb/idp_start.py`, `schema/057_mart_idp_start.sql`, `tests/test_idp_start.py`, 11 tests; suite 589 OK). Views only: `mart_idp_week` (defender-week counts + PFR snap share), `mart_idp_league_player` (MFL id/position, exact id). **Migration 057 applied to `database/fdb.db` 2026-11-22 (snapshot `database/pre_idp057_20261122.db`)**. Per MFL league (30590, 46276, 55757, 60398 kept separate; devy/NCAA excluded). Tabs: start/sit board (snap-share sparkline, up/down arrow, start score with P20-P80 range, points mix), my lineup and free-agent targets, points anatomy, stability and correlation, method and checks. Read-only; no loader, nothing in `fdb weekly`.
+- **Source choice is measured.** Scoring PFF's stat lines reproduced MFL's reported player-week in 28% (30590) / 36% (46276) of rows; nflverse defender stats (`core_player_stats`) reproduce **92.7% / 82.1%** (season-total Spearman 0.999 / 0.994). PFF supplies only fumble recoveries and return-TD counts. Residuals are one tackle/assist/TFL the two providers disagree on; blocked kicks and special-teams scores are not in the counts.
+- **Finding for other consumers: `fdb/scoring.py` STAT_EVENTS does not know `TKD` / `ASD`**, league 46276's solo / assisted tackle events (the other leagues use TK / AS). IDP tackles in 46276 are therefore unscored anywhere that uses `Scorer` (this is why 15c saw 46276 fail its 0.95 gate: median reported/predicted 3.4-5.2). `idp_start` carries its own event table and leaves scoring.py untouched; fixing it there changes matchups output for 46276 and is Turon's call. 46276 also has no QB-hit rule (reported as unscored).
+- Tiers declared before measuring (stable = solo + assisted tackles; semi = TFL, QB hits, PD; volatile = sacks, FF, INT, FR, return TDs/safeties). Measured split-half reliability (30590, position-demeaned, Spearman-Brown): stable 0.47, semi 0.32, volatile 0.20; forced fumbles, fumble recoveries and scores ~0 (luck). Ordering matches the declaration. Solo tackles alone are less repeatable than tackles + assists combined (scorer solo/assist attribution is noisy). 46276: 0.51 / 0.30 / 0.24.
+- Snap share vs PPG, season level: r 0.72-0.82 by position; single game 0.40-0.54.
+- Start score = recency-weighted snap share x team snaps x per-snap tier rates shrunk to the position mean with weight g/(g+k), k from the measured reliability. **Walk-forward, 2026 wk 4-10, reliability from 2025 only:** within position-week rank correlation 0.353 vs season PPG 0.295 vs last-3 PPG 0.261 (30590); 0.360 / 0.309 / 0.279 (46276). A better ordering, not a game predictor.
+- Limits: 2026 rule set applied to 2025 (MFL keeps one rule set); position = MFL's listing per league; injuries, matchup and weather are not in the score; as-of week selector recomputes from games before that week.
+- Next (needs Turon): apply migration 057 (snapshot first); decide whether to add TKD/ASD to scoring.py; whether to add the tile to the hub weekly run.
+- **Update 2026-11-22: league 46276 is excluded from `/idp/` at Turon's request** (`LEAGUES` in `app/idp_start.py`: 30590, 55757, 60398). The `fdb/idp_start.py` module still handles 46276 (TKD/ASD) if it is re-added; `scoring.py` is unchanged and the TKD/ASD finding above stands.
+- **Update 2026-11-22 (2): 57653 (TNT Devy) and 60856 (TINO NCAA) ARE NFL IDP leagues** (NFL defenders, 21 IDP starters, own MFL rules; my earlier "devy/NCAA excluded" was wrong). `/idp/` now offers 30590, 55757, 57653, 60398, 60856 (46276 still excluded). 57653 = the 30590 rule set (92.7% exact vs MFL). 60856 has its own rules and a group `S|CB` overlapping a CB-only row: adding both (scoring.py's additive rule) gave CB 14% exact; MFL applies only the narrowest group beside the catch-all (CB 91%, league 92.2%). `fdb/idp_start.league_rules` does this; `scoring.py` is unchanged, so Matchups/anything using it may over-score CB (and S) tackles in 60856: same class of issue as 46276's TKD/ASD, Turon's call. +1 test (590).
+
+## Defense target-zone map (2026-11-25, Windows)
+`/defense/` (`app/def_zones.py`, `fdb/def_zones.py`, `schema/058_mart_def_zones.sql`, `tests/test_def_zones.py`, 9 tests; suite 599 OK). Views only: `mart_def_target_play` (one row per charted target: defense, lane L/M/R, air yards, catch, yards, receiving TD, targeted receiver's route, position by exact gsis id) and `mart_def_dropback_week` (dropbacks and EPA faced). **Migration 058 is NOT applied to `database/fdb.db`**; built and checked on a copy (`fdb_dev.db` in the scratchpad). Apply it (snapshot first) before the page works on the live DB.
+- **Source is FTN plays, one owner for the whole map** (lane `loc`, depth of target `dot`, `trg`, completion, route from FTN participation). Checked against nflverse pbp, 2026 REG wk 1-11: completions 6,867 = 6,867, air yards 81,778 vs 81,780; FTN has 55 more targets, 57 plays have no lane (excluded; 10,256 rows kept). Route is present on 99% of targets. FTN charts routes from 2026 only, so the page is a 2026 view.
+- Map: 3 lanes x 7 air-yard bands (<0, 0-4, 5-9, 10-14, 15-19, 20-29, 30+). Heat = defense per-game rate in the cell / league per-game rate in the same cell, shrunk toward 1 by n/(n+6); metrics: targets, completions, completion % (ratio of sums), air yards. Filters: All (WR+TE+RB) / WR / TE / RB; season to date or last 4/6/8 weeks of loaded weeks.
+- Header and strip: receiving PPR PPG allowed (1/rec, 0.1/yd, 6/TD; receiving only, not rushing) with league rank, completion %, air yards per target, deep-target rate (20+), EPA per dropback (all dropbacks, not position-filtered), each with league average tick and rank among 32.
+- Dots sit at the real air yards and a deterministic sideways spread inside the lane (FTN gives left/middle/right only). Route lines are a sketch drawn from the route label, ending at the target; TD markers from `rec_td`.
+- Not built: a `fdb weekly` hook (views are live, nothing to refresh); multi-season window (route labels do not exist before 2026); the page has no team logos.
+- **Update 2026-11-25: defender overlay and per-week filter** (`schema/059_mart_def_zones_defender.sql`, replaces the 058 view; 058 was already applied and pushed). `mart_def_target_play` now carries `defender_id/name/pos`: FTN participation pairs each charted skill player with his defender, and the pair for the TARGETED player is taken (99% of 2026 targets; names from `players` by exact gsis id). View is now 2026+ only: FTN's 2021-22 slots list one player twice on a few plays (45 duplicate play/player pairs). Page: "Defender names" overlay (surname + position beside each target), a "who was targeted" table (targets, caught, comp %, yards, avg air yards, TDs per defender; click isolates his targets on the map), and the window select now lists All weeks, last 4/6/8, and each single week. Tests 11. **Migration 059 not yet applied to `database/fdb.db`** (checked on the dev copy: 10,256 rows, 10,173 with a defender and name, 0 duplicates). It is FTN's charted assignment, not a coverage grade.
+
 ## Phase 18a - recap video diagnostics (2026-11-28, Windows)
 Read-only: `tools/recap_phase18a_probe.py` (`?mode=ro`, a write attempt is asserted to fail; no loader, no network, nothing written). Spec: `PHASE18_SPEC.md`. Stopping point; 18b not started.
 1. **Format.** Regular season weeks 1-13: two opponents per franchise per week, ONE lineup and score (two rows per franchise in `core_mfl_weekly_results`). From week 13/14 the bracket is single games: rows shrink 12 -> 8 -> 4 -> 2. Week 17 is ONE head-to-head in 2021-2025 (e.g. 2025: 0015 v 0032, 972.0 - 996.7). Week 14-17 rows carry `season_type` REG. **2026 weeks 12-17 are not loaded** (no `weeklyResults` for wk 12+), and no playoff-bracket endpoint exists on disk or in `registry/sources.toml`: the pairing is only known once `weeklyResults` for week 17 exists (the two franchises with one row each). A `playoffBrackets` loader is optional, not required. Because the pairing is unknown until wk16 is final, `fdb recap` should take `--franchise-a/--franchise-b` or read the wk17 pair.
