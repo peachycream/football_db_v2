@@ -21,8 +21,8 @@ def ev(df, **kw):
 
 class Events(unittest.TestCase):
     def test_own_recovery_does_not_score_fc_but_opponent_does(self):
-        df = plays({"fumble_recovery_1_player_id": "A", "fumble_recovery_1_team": "KC", "posteam": "KC"},
-                   {"fumble_recovery_1_player_id": "B", "fumble_recovery_1_team": "DEN", "posteam": "KC"})
+        df = plays({"fumble_recovery_1_player_id": "A", "fumble_recovery_1_team": "KC", "fumbled_1_team": "KC"},
+                   {"fumble_recovery_1_player_id": "B", "fumble_recovery_1_team": "DEN", "fumbled_1_team": "KC"})
         e = ev(df)
         self.assertNotIn(("A", "FC"), e)
         self.assertEqual(e[("B", "FC")], 1)
@@ -51,6 +51,22 @@ class Events(unittest.TestCase):
             posted.append(round(sum(r.points(cum) for r in rules) - before, 2))
         self.assertEqual(posted, [6.0, 3.0, 7.0, 1.5])
         self.assertAlmostEqual(sum(posted), sum(r.points(cum) for r in rules))
+
+
+class Mart(unittest.TestCase):
+    def test_builder_registered_and_table_owned(self):
+        from fdb import builders, registry
+        self.assertIn("recap_points.build", builders.BUILDERS)
+        self.assertEqual(registry.owner_of("mart_recap_play_points"), "recap_points.build")
+
+    def test_returns_and_blocks_are_events(self):
+        df = plays({"play_type": "kickoff", "kickoff_returner_player_id": "K", "return_yards": 37},
+                   {"play_type": "punt", "punt_returner_player_id": "P", "return_yards": 12},
+                   {"play_type": "field_goal", "blocked_player_id": "B"})
+        e = ev(df)
+        self.assertEqual(e[("K", "KY")], 37)
+        self.assertEqual(e[("P", "UY")], 12)
+        self.assertEqual(e[("B", "BLF")], 1)
 
 
 if __name__ == "__main__":

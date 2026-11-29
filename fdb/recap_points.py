@@ -7,7 +7,7 @@ reports how far it lands from MFL's; it never adjusts to match (the A/B decision
 * Rules: fdb.scoring.catch_all_rules (additive per position, measured), unchanged. A player's points for an event are
   the telescoped difference Rule.points(total after the play) - Rule.points(total before it), so a threshold bonus
   ('5/300') posts on the play whose running total crosses it, and the sum over plays equals scoring.py's per-game result.
-* Events with no pbp source (BLE BLF BLP KY UY D2) and the assumed-meaning codes are listed in NO_SOURCE / ASSUMED.
+* Events with no pbp source (D2) and the assumed-meaning codes are listed in NO_SOURCE / ASSUMED.
 """
 from collections import defaultdict
 
@@ -16,7 +16,7 @@ import pandas as pd
 from .scoring import catch_all_rules
 
 # Event -> how pbp produces it. (column list, filter, units) interpreted in _events().
-NO_SOURCE = ("BLE", "BLF", "BLP", "KY", "UY", "D2")
+NO_SOURCE = ("D2",)
 ASSUMED = ("#IT", "#KT", "#UT", "#MF", "#BF", "#BP", "#FR", "FLS")
 
 PBP_COLS = ["game_id", "play_id", "qtr", "game_seconds_remaining", "time_of_day", "desc", "play_type", "posteam", "defteam",
@@ -29,6 +29,7 @@ PBP_COLS = ["game_id", "play_id", "qtr", "game_seconds_remaining", "time_of_day"
             "solo_tackle_2_player_id", "assist_tackle_1_player_id", "assist_tackle_2_player_id", "assist_tackle_3_player_id",
             "assist_tackle_4_player_id", "tackle_with_assist_1_player_id", "tackle_with_assist_2_player_id",
             "pass_defense_1_player_id", "pass_defense_2_player_id", "fumbled_1_player_id", "fumble_recovery_1_player_id", "fumble_recovery_1_team",
+            "fumbled_1_team", "return_yards", "kickoff_returner_player_id", "punt_returner_player_id", "blocked_player_id", "field_goal_result",
             "safety_player_id", "qb_kneel", "qb_spike"]
 
 
@@ -107,8 +108,15 @@ def event_units(df: pd.DataFrame, tackle_with_assist: str = "solo") -> pd.DataFr
     add(ones.astype(bool), "interception_player_id", "IC")
     for c in ("forced_fumble_player_1_player_id", "forced_fumble_player_2_player_id"):
         add(ones.astype(bool), c, "FF")
-    # FC: only a recovery by the team that did NOT have the ball (a QB recovering his own fumble scored nothing in MFL).
-    add(df["fumble_recovery_1_team"].notna() & (df["fumble_recovery_1_team"] != df["posteam"]), "fumble_recovery_1_player_id", "FC")
+    # FC: only a recovery by a team other than the fumbling team (a QB, or a punt returner, recovering his own fumble scored nothing)
+    add(df["fumble_recovery_1_team"].notna() & df["fumbled_1_team"].notna() & (df["fumble_recovery_1_team"] != df["fumbled_1_team"]),
+        "fumble_recovery_1_player_id", "FC")
+    # returns and blocked kicks (KY / UY: return yards, 1 point per full 10; BL*: credit to the blocker)
+    add(df["kickoff_returner_player_id"].notna(), "kickoff_returner_player_id", "KY", df["return_yards"].fillna(0))
+    add(df["punt_returner_player_id"].notna(), "punt_returner_player_id", "UY", df["return_yards"].fillna(0))
+    add(df["play_type"] == "field_goal", "blocked_player_id", "BLF")
+    add(df["play_type"] == "punt", "blocked_player_id", "BLP")
+    add(df["play_type"] == "extra_point", "blocked_player_id", "BLE")
     add(ones.astype(bool), "safety_player_id", "SF")
     if not out:
         return pd.DataFrame(columns=["gsis_id", "game_id", "play_id", "event", "units"])
@@ -163,3 +171,72 @@ def play_points(conn, league: str, season: int, week: int, tackle_with_assist: s
             "qtr", "game_seconds_remaining", "time_of_day", "desc"]
     st["points"] = [totals[(r.franchise_id, r.mfl_id)] for r in st.itertuples()]
     return pd.DataFrame(rows, columns=cols), st
+
+
+LEAGUE = "30590"
+INSERT_COLS = ["league_id", "season", "season_type", "week", "franchise_id", "mfl_id", "gsis_id", "game_id", "play_id", "event",
+               "units", "points", "qtr", "game_seconds_remaining", "time_of_day", "desc"]
+MAX_FRANCHISE_MISS = 25.0   # a franchise total this far from MFL's score is a defect, not a provider disagreement (seen: 10.9)
+
+
+def build_week(conn, league: str, season: int, week: int) -> tuple[int, list[str], dict]:
+    """Delete the week's scope and insert it in ONE transaction; post-write checks roll it back. -> (rows, failures, stats)."""
+    rows, st = play_points(conn, league, season, week)
+    failures = []
+    if rows.empty:
+        return 0, [f"{league} {season} wk{week}: no play points (empty is never written)"], {}
+    st["mfl_score"] = st["mfl_score"].fillna(0.0)
+    wr = {r[0]: r[1] for r in conn.execute("SELECT DISTINCT id, score FROM core_mfl_weekly_results WHERE league_id = ? AND season = ? AND week = ?",
+                                           (league, season, week))}
+    tot = st.groupby("franchise_id")["points"].sum()
+    off = {f: round(float(v - wr[f]), 2) for f, v in tot.items() if f in wr and abs(v - wr[f]) > MAX_FRANCHISE_MISS}
+    if off:
+        failures.append(f"franchise totals more than {MAX_FRANCHISE_MISS} from MFL's score: {off}")
+    unmapped = int(st["gsis_id"].isna().sum())
+    if unmapped:
+        failures.append(f"{unmapped} starters with no player_ids(mfl) row")
+    if rows["points"].isna().any():
+        failures.append("NULL points")
+    exact = int(((st["points"] - st["mfl_score"]).abs() <= 0.05).sum())
+    stats = {"rows": len(rows), "starters": len(st), "exact": exact, "franchises": len(tot), "max_franchise_miss": float((tot - pd.Series(wr)).abs().max())}
+    if failures:
+        return 0, failures, stats
+    rows = rows.assign(season_type="REG")[INSERT_COLS]
+    sql = f'INSERT INTO mart_recap_play_points ({", ".join(chr(34) + c + chr(34) for c in INSERT_COLS)}) VALUES ({", ".join("?" * len(INSERT_COLS))})'
+    data = [tuple(None if (isinstance(v, float) and v != v) else (v.item() if hasattr(v, "item") else v) for v in r)
+            for r in rows.itertuples(index=False, name=None)]
+    conn.execute("BEGIN")
+    try:
+        conn.execute("DELETE FROM mart_recap_play_points WHERE league_id = ? AND season = ? AND week = ?", (league, season, week))
+        conn.executemany(sql, data)
+        n = conn.execute("SELECT COUNT(*) FROM mart_recap_play_points WHERE league_id = ? AND season = ? AND week = ?", (league, season, week)).fetchone()[0]
+        if n != len(data):
+            conn.execute("ROLLBACK")
+            return 0, [f"wrote {n} rows for {len(data)}"], stats
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return len(data), [], stats
+
+
+def build(conn) -> dict:
+    """Builder for `fdb weekly`: every completed REG week of the current season for league 30590 that has lineups, pbp and results.
+    A week already built is rebuilt only if it is the latest (pbp and lineups of the newest week can still be corrected)."""
+    from . import schedule
+    season = schedule.current_season(conn)
+    if season is None or not conn.execute("SELECT 1 FROM core_mfl_league WHERE league_id = ? AND season = ?", (LEAGUE, season)).fetchone():
+        return {"failures": [], "summary": "no current season for league " + LEAGUE}
+    weeks = sorted(w for t, w in schedule.completed_weeks(conn, season) if t == "REG")
+    have = {r[0] for r in conn.execute("SELECT DISTINCT week FROM mart_recap_play_points WHERE league_id = ? AND season = ?", (LEAGUE, season))}
+    ready = {r[0] for r in conn.execute("SELECT DISTINCT week FROM core_mfl_lineups WHERE league_id = ? AND season = ?", (LEAGUE, season))} & \
+            {r[0] for r in conn.execute("SELECT DISTINCT week FROM core_mfl_weekly_results WHERE league_id = ? AND season = ?", (LEAGUE, season))}
+    todo = [w for w in weeks if w in ready and (w not in have or w == max(w2 for w2 in weeks if w2 in ready))]
+    failures, built = [], []
+    for w in todo:
+        n, f, stats = build_week(conn, LEAGUE, season, w)
+        failures += [f"wk{w}: {x}" for x in f]
+        if not f:
+            built.append((w, n, stats["exact"], stats["starters"]))
+    return {"failures": failures, "summary": f"{LEAGUE} {season}: weeks built {[b[0] for b in built]}, exact starters " +
+            ", ".join(f"wk{w} {e}/{s}" for w, _, e, s in built)}
