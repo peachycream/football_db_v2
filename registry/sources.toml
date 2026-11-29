@@ -660,22 +660,6 @@ owner = "devy.identity"
 kind = "builder"
 note = "config/devy_pff_identity.csv (Turon's approval of data/devy_pff_review.csv): CFBD id -> PFF college player id; never by name"
 
-# Phase 15a (IDP prospect model). Snapshot files, never final, re-fetched every run. Order matters: the combine's
-# draft_year check reads draft_picks.
-[[table]]
-name = "core_nflverse_draft_picks"
-owner = "nflverse.draft_picks"
-source = "nflverse release draft_picks/draft_picks.csv"
-grain = "snapshot"
-weekly = true
-
-[[table]]
-name = "core_nflverse_combine"
-owner = "nflverse.combine"
-source = "nflverse release combine/combine.csv"
-grain = "snapshot"
-weekly = true
-
 # Phase 18c: per-play fantasy points of each starter (fdb/recap_points.py), 30590 only, completed REG weeks of the current season.
 [[table]]
 name = "mart_recap_play_points"
