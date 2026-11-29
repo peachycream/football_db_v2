@@ -17,31 +17,7 @@ twa = sys.argv[3] if len(sys.argv) > 3 else "solo"
 
 conn = sqlite3.connect(f"file:{(ROOT / 'database' / 'fdb.db').as_posix()}?mode=ro", uri=True)
 conn.row_factory = sqlite3.Row
-extra = None
-if "--whatif-returns" in sys.argv:   # READ-ONLY look at the raw pbp file for the columns core_pbp does not carry yet
-    import glob
-    sys.argv.remove("--whatif-returns")
-    f = sorted(glob.glob(str(ROOT / "data" / "raw" / "nflverse" / "pbp" / str(season) / "*.csv.gz")))[-1]
-    cols = ["game_id", "play_id", "week", "season_type", "play_type", "return_yards", "kickoff_returner_player_id", "punt_returner_player_id",
-            "blocked_player_id", "field_goal_result", "punt_blocked", "extra_point_result",
-            "fumbled_1_team", "fumble_recovery_1_team", "fumble_recovery_1_player_id"]
-    d = pd.read_csv(f, usecols=cols, low_memory=False)
-    d = d[(d.week == week) & (d.season_type == "REG")]
-    parts = []
-    k = d[d.kickoff_returner_player_id.notna()]
-    parts.append(pd.DataFrame({"gsis_id": k.kickoff_returner_player_id, "game_id": k.game_id, "play_id": k.play_id, "event": "KY", "units": k.return_yards.fillna(0)}))
-    k = d[d.punt_returner_player_id.notna()]
-    parts.append(pd.DataFrame({"gsis_id": k.punt_returner_player_id, "game_id": k.game_id, "play_id": k.play_id, "event": "UY", "units": k.return_yards.fillna(0)}))
-    b = d[d.blocked_player_id.notna()]
-    for ev, m in (("BLF", b.play_type == "field_goal"), ("BLP", b.play_type == "punt"), ("BLE", b.play_type == "extra_point")):
-        x = b[m]
-        parts.append(pd.DataFrame({"gsis_id": x.blocked_player_id, "game_id": x.game_id, "play_id": x.play_id, "event": ev, "units": 1.0}))
-    fc = d[d.fumble_recovery_1_player_id.notna() & d.fumbled_1_team.notna() & (d.fumble_recovery_1_team != d.fumbled_1_team)]
-    parts.append(pd.DataFrame({"gsis_id": fc.fumble_recovery_1_player_id, "game_id": fc.game_id, "play_id": fc.play_id, "event": "FC", "units": 1.0}))
-    extra = pd.concat(parts, ignore_index=True)
-    extra = extra[extra.units != 0]
-    print("WHAT-IF: kick/punt return yards and blocked kicks read from the raw pbp file:", len(extra), "event rows")
-rows, st = play_points(conn, LEAGUE, season, week, twa, extra, drop_events=("FC",) if extra is not None else ())
+rows, st = play_points(conn, LEAGUE, season, week, twa)
 st["null_score"] = st["mfl_score"].isna()
 st["mfl_score"] = st["mfl_score"].fillna(0.0)   # MFL leaves the score NULL for a starter with no stats
 st["diff"] = st["points"] - st["mfl_score"]

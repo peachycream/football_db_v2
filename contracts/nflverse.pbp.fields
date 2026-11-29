@@ -129,3 +129,8 @@ rushing_yards
 receiving_yards
 safety_player_id
 lateral_receiver_player_id
+return_yards
+kickoff_returner_player_id
+punt_returner_player_id
+blocked_player_id
+fumbled_1_team
