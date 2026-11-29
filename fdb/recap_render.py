@@ -7,12 +7,13 @@ Look follows C:\\Users\\k-ble\\Desktop\\NFL_Elite_Video\\make_*.py: 1920x1080, 3
 team colours from config/franchise_colors.toml (the second team uses `alt` when the two primaries are too close); logos from
 NFL_Elite_Video\\logos where one exists (else a colour chip with the abbreviation). 5% safe margins for CapCut overlays.
 Time: play windows are linear in compressed time; gaps collapse to a 1.5 s labelled transition; each window break is a stacked-build
-cutaway. Pacing: a callout holds >= 3.0 s (4.5 s when WP swings >= 10 points); plays under --min-callout-pts fold into the line, and
+cutaway. Pacing: a callout holds >= 2.4 s (3.6 s when WP swings >= 10 points); plays under --min-callout-pts fold into the line, and
 small plays by one player within 90 s of game clock merge. The final card shows MFL's official scores.
 """
 import bisect
 import csv
 import math
+import random
 import re
 import shutil
 import subprocess
@@ -21,7 +22,7 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import config, recap_wp
 
@@ -32,7 +33,8 @@ FB, FR, FH = r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\segoeui.ttf", 
 BG, PANEL, LINE = (4, 4, 6), (16, 17, 22), (60, 62, 72)
 WHITE, GREY, GOLD, RED = (255, 255, 255), (190, 194, 204), (255, 196, 70), (232, 62, 62)
 INTRO, TRANS, CUT, FINAL = 4.0, 1.5, 6.0, 6.0
-HOLD, HOLD_EMPH, EMPH_PP, MERGE_GSR, MAX_CARDS = 3.0, 4.5, 10.0, 90.0, 5
+PLAY_SPEED = 1.25                                 # race lines / win-prob bar run 25% faster; video = --minutes less the saved time
+HOLD, HOLD_EMPH, EMPH_PP, MERGE_GSR, MAX_CARDS = 2.4, 3.6, 10.0, 90.0, 5   # 25% faster than 3.0 / 4.5
 CHART = (MX, 215, 1340, H - MY - 40)             # x0, y0, x1, y1
 FEED_X, CARD_W, CARD_H, CARD_GAP = 1384, W - MX - 1384, 110, 12
 
@@ -153,7 +155,7 @@ class Story:
         self.wins = sorted(summary["windows"], key=lambda w: w["t0"])
         n = len(self.wins)
         total = minutes * 60.0
-        self.play_total = total - INTRO - (n - 1) * TRANS - n * CUT - FINAL
+        self.play_total = (total - INTRO - (n - 1) * TRANS - n * CUT - FINAL) / PLAY_SPEED
         if self.play_total < 30:
             raise SystemExit(f"--minutes {minutes} leaves {self.play_total:.0f}s for play; raise it")
         dur = [w["t1"] - w["t0"] for w in self.wins]
@@ -286,6 +288,9 @@ class Painter:
         self.A, self.B = story.meta[story.fa], story.meta[story.fb]
         self.title = (label_a, label_b)
         self.logos = {f: self._logo(story.meta[f]) for f in (story.fa, story.fb)}
+        self.big = {f: self._logo(story.meta[f], 230) for f in (story.fa, story.fb)}
+        self.mid = {f: self._logo(story.meta[f], 140) for f in (story.fa, story.fb)}
+        self._glow_bg = {}
         self.base = self._base()
 
     def _logo(self, m, size=84):
@@ -297,7 +302,7 @@ class Painter:
             lg.thumbnail((int(size * 0.74), int(size * 0.74)))
             im.alpha_composite(lg, ((size - lg.width) // 2, (size - lg.height) // 2))
         else:
-            d.text((size / 2, size / 2), m["abbr"], font=font(FH, 28), fill=WHITE, anchor="mm")
+            d.text((size / 2, size / 2), m["abbr"], font=font(FH, int(size * 0.33)), fill=WHITE, anchor="mm")
         return im
 
     def _bug_static(self, img, d):
@@ -352,7 +357,7 @@ class Painter:
         cum_a, cum_b = st["cum_a"], st["cum_b"]
         d.text((MX + 360 + 40, MY + 58), f"{cum_a:,.1f}", font=font(FH, 72), fill=self.A["color"], anchor="lm")
         d.text((W - MX - 360 - 40, MY + 58), f"{cum_b:,.1f}", font=font(FH, 72), fill=self.B["color"], anchor="rm")
-        wa = st["wp_a"]
+        wa = self.wp_disp(v)                        # rolls between plays instead of jumping
         pa = int(round(100 * wa))
         ago = S.state_at(max(0.0, v - 10.0))
         dl = int(round(100 * (st["wp_a"] - ago["wp_a"])))
@@ -370,11 +375,92 @@ class Painter:
         d.text((cx + 70, cy), tb, font=f, fill=WHITE, anchor="lm")
         d.text((cx, cy), "|", font=font(FR, 40), fill=LINE, anchor="mm")
         bw = 560
-        d.rectangle((cx - bw / 2, MY + 92, cx + bw / 2, MY + 104), fill=LINE)
-        d.rectangle((cx - bw / 2, MY + 92, cx - bw / 2 + bw * wa, MY + 104), fill=self.A["color"])
-        d.rectangle((cx - bw / 2 + bw * wa, MY + 92, cx + bw / 2, MY + 104), fill=self.B["color"])
+        bx0, split = cx - bw / 2, cx - bw / 2 + bw * wa
+        d.rounded_rectangle((bx0, MY + 90, cx + bw / 2, MY + 106), 8, fill=self.B["color"])
+        d.rounded_rectangle((bx0, MY + 90, max(bx0 + 16, split), MY + 106), 8, fill=self.A["color"])
+        for r, k in ((21, 0.10), (16, 0.22), (11, 0.45)):   # glowing marker
+            d.ellipse((split - r, MY + 98 - r, split + r, MY + 98 + r), fill=tuple(int(a + (b - a) * k) for a, b in zip(PANEL, WHITE)))
+        d.ellipse((split - 7, MY + 91, split + 7, MY + 105), fill=WHITE)
+        d.text((cx, MY + 15), "WIN PROBABILITY", font=font(FB, 15), fill=GREY, anchor="mm")
         lab = "PREGAME" if seg["kind"] == "intro" else ("FINAL" if seg["kind"] == "final" else window_label(S.wins[seg["win"]]))
         d.text((cx, MY + 118), lab, font=font(FB, 17), fill=GREY, anchor="mm")
+
+    def wp_disp(self, v):
+        S = self.S
+        i = max(0, bisect.bisect_right(S.svt, v) - 1)
+        st = S.states[i]
+        prev = S.states[i - 1]["wp_a"] if i else st["wp_a"]
+        return prev + (st["wp_a"] - prev) * ease((v - st["vt"]) / 0.7)
+
+    def glow(self, img, series):
+        """soft area fill + glow under each race line, drawn at half resolution then blurred."""
+        bx = (CHART[0] - 20, CHART[1] - 14, CHART[2] + 24, CHART[3] + 44)
+        k = 2
+        sz = ((bx[2] - bx[0]) // k, (bx[3] - bx[1]) // k)
+        base_y = (self.py(0) - bx[1]) / k
+        for pts, col in series:
+            if len(pts) < 2:
+                continue
+            layer = Image.new("RGBA", sz, tuple(col) + (0,))
+            ld = ImageDraw.Draw(layer)
+            q = [((x - bx[0]) / k, (y - bx[1]) / k) for x, y in pts]
+            ld.polygon(q + [(q[-1][0], base_y), (q[0][0], base_y)], fill=tuple(col) + (20,))
+            ld.line(q, fill=tuple(col) + (235,), width=7, joint="curve")
+            x, y = q[-1]
+            ld.ellipse((x - 12, y - 12, x + 12, y + 12), fill=tuple(col) + (255,))
+            layer = layer.filter(ImageFilter.GaussianBlur(6)).resize((bx[2] - bx[0], bx[3] - bx[1]), Image.BILINEAR)
+            img.paste(layer, bx[:2], layer)
+
+    def banners(self, img, v):
+        """full-frame colour flash and a big banner on 10+ point win-probability swings; LEAD CHANGE banner on a lead change."""
+        S = self.S
+        x0, y0, x1, y1 = CHART
+        big = [c for c in S.callouts if c["emph"] and 0 <= v - c["vt"] < 2.6]
+        for c in big:
+            t = v - c["vt"]
+            if t < 0.5:
+                tint = Image.new("RGB", (W, H), S.meta[c["f"]]["color"])
+                img = Image.blend(img, tint, 0.24 * (1 - t / 0.5) ** 2)
+        lead = [s for s in S.states if s["kind"] == "play" and s.get("lead_change") and 0 <= v - s["vt"] < 2.2]
+        y = y0 + 6
+        cx = (x0 + x1) // 2 + 20
+        for s in lead[-1:]:
+            t = v - s["vt"]
+            m = self.A if s["cum_a"] > s["cum_b"] else self.B
+            card = Image.new("RGBA", (560, 86), (0, 0, 0, 0))
+            cd = ImageDraw.Draw(card)
+            tint = tuple(int(a + (b - a) * 0.30) for a, b in zip(PANEL, m["color"]))
+            cd.rounded_rectangle((0, 0, 559, 85), 18, fill=tint + (244,), outline=m["color"] + (255,), width=5)
+            cd.rounded_rectangle((0, 0, 14, 85), 7, fill=m["color"] + (255,))
+            lg = self.logos[m["id"]].resize((64, 64))
+            card.alpha_composite(lg, (26, 11))
+            cd.text((108, 26), "LEAD CHANGE", font=font(FB, 22), fill=m["color"], anchor="lm")
+            cd.text((108, 58), f"{m['abbr']} TAKE THE LEAD", font=font(FH, 34), fill=WHITE, anchor="lm")
+            img = self._pop(img, card, cx - 280, y, t, 2.2)
+            y += 98
+        for c in big[-1:]:
+            t = v - c["vt"]
+            m = S.meta[c["f"]]
+            card = Image.new("RGBA", (780, 120), (0, 0, 0, 0))
+            cd = ImageDraw.Draw(card)
+            cd.rounded_rectangle((0, 0, 779, 119), 20, fill=PANEL + (242,), outline=m["color"] + (255,), width=5)
+            card.alpha_composite(self.logos[c["f"]], (18, 18))
+            cd.text((120, 40), c["name"], font=fit(cd, c["name"], FB, 40, 440), fill=WHITE, anchor="lm")
+            cd.text((120, 88), c["label"], font=fit(cd, c["label"], FR, 28, 440), fill=GREY, anchor="lm")
+            cd.text((762, 44), f"{c['pts']:+.1f}", font=font(FH, 66), fill=m["color"], anchor="rm")
+            cd.text((762, 96), f"WIN PROB {c['swing_pp']:+.0f}", font=font(FB, 22), fill=GOLD, anchor="rm")
+            img = self._pop(img, card, cx - 390, y, t, 2.6)
+        return img
+
+    @staticmethod
+    def _pop(img, card, x, y, t, total):
+        a = ease(t / 0.2) * ease((total - t) / 0.4)
+        if a < 0.02:
+            return img
+        if a < 1:
+            card.putalpha(card.getchannel("A").point(lambda q: int(q * a)))
+        img.paste(card, (int(x), int(y - 24 * (1 - ease(t / 0.25)))), card)
+        return img
 
     # ---- play frame
     def play(self, v):
@@ -393,17 +479,31 @@ class Painter:
         st = S.state_at(v)
         pts_a.append((self.px(pcur), self.py(st["cum_a"])))
         pts_b.append((self.px(pcur), self.py(st["cum_b"])))
-        for pts, col in ((pts_b, self.B["color"]), (pts_a, self.A["color"])):
+        series = ((pts_b, self.B["color"]), (pts_a, self.A["color"]))
+        self.glow(img, series)
+        d = ImageDraw.Draw(img)
+        for pts, col in series:
             if len(pts) > 1:
-                d.line(pts, fill=col, width=6, joint="curve")
+                d.line(pts, fill=col, width=7, joint="curve")
             x, y = pts[-1]
-            d.ellipse((x - 11, y - 11, x + 11, y + 11), fill=col, outline=WHITE, width=3)
+            r = 11 + 2 * math.sin(v * 6)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=WHITE, outline=col, width=4)
+        for c in S.callouts:                          # pulse ring on the line when a scoring play lands
+            t = v - c["vt"]
+            if c["pts"] > 0 and 0 <= t < 0.8:
+                u = t / 0.8
+                x = self.px(pcur)
+                y = self.py(st["cum_a"] if c["f"] == self.fa else st["cum_b"])
+                r = 14 + 36 * ease(u)
+                d.ellipse((x - r, y - r, x + r, y + r), outline=S.meta[c["f"]]["color"], width=max(2, int(6 * (1 - u))))
         for lc in (s for s in S.states if s["kind"] == "play" and s.get("lead_change") and 0 <= v - s["vt"] < 1.6):
             u = (v - lc["vt"]) / 1.6
             r = 14 + 40 * ease(u)
             x = self.px(pcur)
             y = self.py(st["cum_a"] if lc["cum_a"] > lc["cum_b"] else st["cum_b"])
             d.ellipse((x - r, y - r, x + r, y + r), outline=GOLD, width=max(2, int(6 * (1 - u))))
+        img = self.banners(img, v)
+        d = ImageDraw.Draw(img)
         self.bug(d, v)
         self.feed(img, d, v)
         return img
@@ -420,7 +520,8 @@ class Painter:
             m = self.S.meta[c["f"]]
             card = Image.new("RGBA", (CARD_W, CARD_H), (0, 0, 0, 0))
             cd = ImageDraw.Draw(card)
-            cd.rounded_rectangle((0, 0, CARD_W - 1, CARD_H - 1), 12, fill=PANEL + (255,), outline=(GOLD if c["emph"] or c["lead_change"] else LINE) + (255,),
+            edge = m["color"] if c["lead_change"] else (GOLD if c["emph"] else LINE)
+            cd.rounded_rectangle((0, 0, CARD_W - 1, CARD_H - 1), 12, fill=PANEL + (255,), outline=tuple(edge) + (255,),
                                  width=4 if (c["emph"] or c["lead_change"]) else 2)
             cd.rectangle((0, 8, 8, CARD_H - 9), fill=m["color"])
             cd.text((26, 32), c["name"], font=fit(cd, c["name"], FB, 30, CARD_W - 190), fill=WHITE, anchor="lm")
@@ -428,7 +529,7 @@ class Painter:
             cd.text((CARD_W - 20, 38), f"{c['pts']:+.1f}", font=font(FH, 46), fill=m["color"], anchor="rm")
             tag = "LEAD CHANGE" if c["lead_change"] else (f"WP {c['swing_pp']:+.0f}" if c["emph"] else "")
             if tag:
-                cd.text((CARD_W - 20, 84), tag, font=font(FB, 18), fill=GOLD, anchor="rm")
+                cd.text((CARD_W - 20, 84), tag, font=font(FB, 18), fill=m["color"] if c["lead_change"] else GOLD, anchor="rm")
             if fade < 1:
                 card.putalpha(card.getchannel("A").point(lambda a: int(a * fade)))
             img.paste(card, (int(x), int(y)), card)
@@ -449,40 +550,85 @@ class Painter:
         d.text((W // 2, H // 2 + 60), "NEXT WINDOW", font=font(FB, 26), fill=GOLD, anchor="mm")
         return img
 
+    @staticmethod
+    def back(u):
+        """ease-out with a small overshoot, so bars settle with a bounce."""
+        u = max(0.0, min(1.0, u))
+        c1 = 1.0
+        return 1 + (c1 + 1) * (u - 1) ** 3 + c1 * (u - 1) ** 2
+
     def cut(self, v):
         S = self.S
         seg = S.seg_at(v)
         i = seg["win"]
-        img, d = self.plain()
+        t = v - seg["v0"]
+        fa = self.fade_to_bg
+        img = self.backdrop("cut", [(560, 700, 560, self.A["color"], 0.30), (1360, 700, 560, self.B["color"], 0.30)])
+        d = ImageDraw.Draw(img)
+        self._bug_static(img, d)
         self.bug(d, v)
-        u = ease((v - seg["v0"]) / (CUT * 0.65))
         end_v = S.win_seg[i]["v1"]
         prev_v = S.win_seg[i - 1]["v1"] if i else 0.0
         cur = self.contrib(end_v)
         prv = self.contrib(prev_v) if i else {}
-        d.text((W // 2, 232), f"END OF {window_label(S.wins[i]).split(' · ')[0]}", font=font(FH, 40), fill=WHITE, anchor="mm")
-        top, base = 300, H - MY - 70
+        ta = ease(t / 0.35)
+        d.text((W // 2, 226 + int(16 * (1 - ta))), f"END OF {window_label(S.wins[i]).split(' · ')[0]}", font=font(FH, 44), fill=fa(WHITE, ta), anchor="mm")
+        top, base = 330, H - MY - 70
         scale = (base - top) / S.ymax
+        totals = {}
         for side, m in ((0, self.A), (1, self.B)):
             cx = 560 if side == 0 else 1360
-            players = {k: (prv.get(k, (0, "", 0))[0] * (1 - u) + c[0] * u) for k, c in cur.items() if c[2] == m["id"]}
-            order = sorted(players.items(), key=lambda kv: -kv[1])
-            y = base
-            for j, (k, pts) in enumerate(order):
+            mine = {k: c for k, c in cur.items() if c[2] == m["id"]}
+            order = sorted(mine.items(), key=lambda kv: -kv[1][0])          # stack order fixed by final points, so nothing jumps
+            n = max(1, len(order))
+            d.line((cx - 170, base + 2, cx + 170, base + 2), fill=LINE, width=2)
+            y, tot, tot0 = base, 0.0, 0.0
+            for j, (k, c) in enumerate(order):
+                g = self.back((t / (CUT * 0.7) - 0.30 * j / n) / 0.62)       # staggered rise with overshoot
+                p0 = prv.get(k, (0.0, "", 0))[0]
+                pts = max(0.0, p0 + (c[0] - p0) * g)
+                tot += pts
+                tot0 += p0
                 if pts <= 0.05:
                     continue
                 h = pts * scale
-                shade = tuple(int(c * (0.55 + 0.45 * ((j % 3) / 2))) for c in m["color"])
+                shade = tuple(int(q * (0.55 + 0.45 * ((j % 3) / 2))) for q in m["color"])
                 d.rectangle((cx - 130, y - h, cx + 130, y), fill=shade, outline=BG, width=2)
-                if h >= 30:
-                    d.text((cx, y - h / 2), f"{cur[k][1]}  {pts:.1f}", font=font(FB, 22 if h < 60 else 26), fill=WHITE, anchor="mm")
+                if h >= 30 and g > 0.7:
+                    d.text((cx, y - h / 2), f"{c[1]}  {pts:.1f}", font=font(FB, 22 if h < 60 else 26), fill=fa(WHITE, min(1.0, (g - 0.7) / 0.3)), anchor="mm")
                 y -= h
-            tot = sum(p for p in players.values())
-            d.text((cx, max(top - 20, y - 36)), f"{tot:,.1f}", font=font(FH, 54), fill=m["color"], anchor="mm")
-            d.text((cx, base + 36), m["abbr"], font=font(FB, 28), fill=GREY, anchor="mm")
+            c_tot = sum(c[0] for c in mine.values()) - tot0
+            totals[side] = tot
+            d.text((cx, max(top - 30, y - 38)), f"{tot:,.1f}", font=font(FH, 56), fill=m["color"], anchor="mm")
+            lx = cx - 130 - 32 - 84 if side == 0 else cx + 130 + 32
+            img.paste(self.logos[m["id"]], (lx, base - 84), self.logos[m["id"]])
+            d.text((cx, base + 38), f"{m['abbr']}  ·  +{c_tot:,.1f} this window", font=font(FB, 24), fill=GREY, anchor="mm")
+        la = ease((t - CUT * 0.62) / 0.5)                                       # leader badge once the bars settle
+        if la > 0.02:
+            gap = totals[0] - totals[1]
+            lead_m = self.A if gap > 0 else self.B
+            txt = "ALL SQUARE" if abs(gap) < 0.05 else f"{lead_m['abbr']} LEAD BY {abs(gap):,.1f}"
+            col = GOLD if abs(gap) < 0.05 else lead_m["color"]
+            f = font(FH, 34)
+            tw = d.textlength(txt, font=f)
+            d.rounded_rectangle((W // 2 - tw / 2 - 30, 268, W // 2 + tw / 2 + 30, 316), 24, fill=fa(PANEL, la), outline=fa(col, la), width=3)
+            d.text((W // 2, 292), txt, font=f, fill=fa(col, la), anchor="mm")
+            if abs(gap) >= 0.05:                                                # crown above the leader's logo
+                side = 0 if gap > 0 else 1
+                cx = 560 if side == 0 else 1360
+                lx = (cx - 130 - 32 - 84 if side == 0 else cx + 130 + 32) + 42
+                cy = base - 84 - 10 - int(10 * (1 - la))
+                d.polygon([(lx - 26, cy), (lx - 26, cy - 24), (lx - 13, cy - 12), (lx, cy - 30), (lx + 13, cy - 12), (lx + 26, cy - 24), (lx + 26, cy)], fill=fa(GOLD, la))
         return img
 
     def contrib(self, v):
+        key = round(v, 4)
+        cache = self.__dict__.setdefault("_contrib_cache", {})
+        if key not in cache:
+            cache[key] = self._contrib(v)
+        return cache[key]
+
+    def _contrib(self, v):
         """player -> (points through video time v, surname, franchise) for the starters of both teams."""
         out = {}
         for s in self.S.states:
@@ -494,41 +640,118 @@ class Painter:
                 out[k] = (o[0] + p["pts"], o[1], p["f"])
         return out
 
+    def backdrop(self, key, spots):
+        """dark background with soft colour glows, built once: spots = [(x, y, radius, colour, strength)]."""
+        if key not in self._glow_bg:
+            import numpy as np
+            arr = np.zeros((H, W, 3), dtype=np.float32) + np.array(BG, dtype=np.float32)
+            yy, xx = np.mgrid[0:H, 0:W]
+            for x, y, r, col, k in spots:
+                a = np.clip(1 - np.sqrt((xx - x) ** 2 + (yy - y) ** 2) / r, 0, 1) ** 2 * k
+                arr += a[..., None] * (np.array(col, dtype=np.float32) - arr)
+            self._glow_bg[key] = Image.fromarray(arr.clip(0, 255).astype("uint8"))
+        return self._glow_bg[key].copy()
+
+    @staticmethod
+    def fade_to_bg(col, a):
+        return tuple(int(b + (c - b) * a) for b, c in zip(BG, col))
+
+    @staticmethod
+    def with_alpha(im, a):
+        if a >= 0.999:
+            return im
+        im = im.copy()
+        im.putalpha(im.getchannel("A").point(lambda q: int(q * a)))
+        return im
+
     def intro(self, v):
-        img, d = self.plain()
-        self.bug(d, v)
         S = self.S
-        league = S.s.get("league_name", "")
-        d.text((W // 2, 330), league.upper(), font=font(FB, 34), fill=GOLD, anchor="mm")
-        d.text((W // 2, 400), S.s.get("round_label", ""), font=font(FH, 84), fill=WHITE, anchor="mm")
+        t = v
+        img = self.backdrop("intro", [(560, 540, 520, self.A["color"], 0.42), (1360, 540, 520, self.B["color"], 0.42)])
+        d = ImageDraw.Draw(img)
+        self._bug_static(img, d)
+        self.bug(d, v)
+        fa = self.fade_to_bg
+        a1, a2 = ease((t - 0.1) / 0.5), ease((t - 0.3) / 0.5)
+        d.text((W // 2, 300), S.s.get("league_name", "").upper(), font=font(FB, 34), fill=fa(GOLD, a1), anchor="mm")
+        d.text((W // 2, 372), S.s.get("round_label", ""), font=font(FH, int(84 + 10 * (1 - a2))), fill=fa(WHITE, a2), anchor="mm")
         for side, m in ((0, self.A), (1, self.B)):
             cx = 560 if side == 0 else 1360
-            d.text((cx, 560), self.title[side], font=fit(d, self.title[side], FB, 48, 620), fill=m["color"], anchor="mm")
-        d.text((W // 2, 560), "vs", font=font(FR, 36), fill=GREY, anchor="mm")
+            u = ease((t - 0.4) / 0.8)
+            lg = self.with_alpha(self.big[m["id"]], u)
+            x = cx - 115 + (-1 if side == 0 else 1) * 420 * (1 - u)
+            img.paste(lg, (int(x), 440), lg)
+            d.text((cx, 710), self.title[side], font=fit(d, self.title[side], FB, 46, 620), fill=fa(m["color"], ease((t - 1.1) / 0.5)), anchor="mm")
+        vs = ease((t - 0.9) / 0.35)
+        d.text((W // 2, 555), "vs", font=font(FB, int(36 + 36 * (1 - vs))), fill=fa(GREY, vs), anchor="mm")
         p = S.s["pregame"]
-        d.text((W // 2, 680), f"Pregame win probability  {self.A['abbr']} {100 * p['wp_a']:.0f}%  ·  {self.B['abbr']} {100 * p['wp_b']:.0f}%",
-               font=font(FR, 30), fill=GREY, anchor="mm")
+        ab = ease((t - 1.5) / 0.5)
+        fill = 0.5 + (p["wp_a"] - 0.5) * ease((t - 1.8) / 1.0)
+        bw, by = 900, 850
+        d.text((W // 2, by - 52), "PREGAME WIN PROBABILITY", font=font(FB, 22), fill=fa(GREY, ab), anchor="mm")
+        d.text((W // 2 - bw // 2, by - 24), f"{self.A['abbr']} {100 * fill:.0f}%", font=font(FH, 40), fill=fa(WHITE, ab), anchor="lm")
+        d.text((W // 2 + bw // 2, by - 24), f"{100 * (1 - fill):.0f}% {self.B['abbr']}", font=font(FH, 40), fill=fa(WHITE, ab), anchor="rm")
+        x0 = W // 2 - bw // 2
+        d.rounded_rectangle((x0, by, x0 + bw, by + 22), 11, fill=fa(self.B["color"], ab))
+        d.rounded_rectangle((x0, by, max(x0 + 22, x0 + bw * fill), by + 22), 11, fill=fa(self.A["color"], ab))
+        sp = x0 + bw * fill
+        d.ellipse((sp - 13, by + 11 - 13, sp + 13, by + 11 + 13), fill=fa(WHITE, ab))
         return img
+
+    def confetti(self, img, t, cols):
+        d = ImageDraw.Draw(img)
+        for burst, t0 in enumerate((0.3, 2.2)):
+            rnd = random.Random(11 + burst)
+            for i in range(110):
+                left = i % 2 == 0
+                ang = math.radians(rnd.uniform(-82, -52)) if left else math.radians(rnd.uniform(-128, -98))
+                sp = rnd.uniform(900, 1750)
+                tt = t - t0 - rnd.uniform(0, 0.35)
+                col = cols[rnd.randrange(len(cols))]
+                w, h, spin = rnd.uniform(9, 17), rnd.uniform(16, 28), rnd.uniform(-9, 9)
+                if tt < 0:
+                    continue
+                x = (60 if left else W - 60) + math.cos(ang) * sp * tt * (1 - 0.28 * tt)
+                y = (H - 60) + math.sin(ang) * sp * tt + 1100 * tt * tt * 0.5
+                if not (-40 < x < W + 40 and -40 < y < H + 40):
+                    continue
+                th = spin * tt
+                sq = abs(math.cos(th * 1.7)) * 0.8 + 0.2        # tumble: width squashes
+                pts = [(-w * sq / 2, -h / 2), (w * sq / 2, -h / 2), (w * sq / 2, h / 2), (-w * sq / 2, h / 2)]
+                d.polygon([(x + px * math.cos(th) - py * math.sin(th), y + px * math.sin(th) + py * math.cos(th)) for px, py in pts], fill=col)
 
     def final(self, v):
         S = self.S
-        img = Image.new("RGB", (W, H), BG)
-        d = ImageDraw.Draw(img)
-        d.rectangle((0, 0, W, 8), fill=GOLD)
+        seg = S.seg_at(v)
+        t = v - seg["v0"]
         fin = S.s["final"]
         ma, mb = fin["mfl_a"], fin["mfl_b"]
-        d.text((W // 2, 300), "FINAL · OFFICIAL MFL SCORES", font=font(FB, 36), fill=GOLD, anchor="mm")
+        win_m = self.A if ma > mb else self.B
+        img = self.backdrop(("final", win_m["id"]), [(560 if win_m is self.A else 1360, 560, 760, win_m["color"], 0.5)])
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, W, 8), fill=GOLD)
+        fa = self.fade_to_bg
+        d.text((W // 2, 250), "FINAL · OFFICIAL MFL SCORES", font=font(FB, 36), fill=fa(GOLD, ease(t / 0.4)), anchor="mm")
+        cnt = ease((t - 0.3) / 1.5)                        # scores count up to the official figures
         for side, m, sc, other in ((0, self.A, ma, mb), (1, self.B, mb, ma)):
             cx = 520 if side == 0 else 1400
             win = sc > other
-            d.rounded_rectangle((cx - 330, 380, cx + 330, 770), 20, fill=PANEL, outline=GOLD if win else LINE, width=6 if win else 2)
-            lg = self.logos[m["id"]]
-            img.paste(lg, (cx - 42, 400), lg)
-            d.text((cx, 530), self.title[side], font=fit(d, self.title[side], FB, 40, 600), fill=WHITE, anchor="mm")
-            d.text((cx, 650), f"{sc:,.2f}", font=font(FH, 120), fill=m["color"], anchor="mm")
+            pop = ease((t - 0.1 - 0.15 * side) / 0.5)
+            top = 330 + int(40 * (1 - pop))
             if win:
-                d.text((cx, 724), "WINNER", font=font(FB, 28), fill=GOLD, anchor="mm")
-        d.text((W // 2, 860), f"margin {abs(ma - mb):,.2f}", font=font(FR, 32), fill=GREY, anchor="mm")
+                for k in range(5, 0, -1):                  # glow around the winner's card
+                    g = fa(m["color"], 0.10 * (6 - k))
+                    d.rounded_rectangle((cx - 330 - 5 * k, top - 5 * k, cx + 330 + 5 * k, top + 440 + 5 * k), 20 + 5 * k, outline=g, width=5)
+            d.rounded_rectangle((cx - 330, top, cx + 330, top + 440), 20, fill=PANEL, outline=m["color"] if win else LINE, width=7 if win else 2)
+            lg = self.mid[m["id"]]
+            img.paste(lg, (cx - 70, top + 24), lg)
+            d.text((cx, top + 196), self.title[side], font=fit(d, self.title[side], FB, 40, 600), fill=WHITE, anchor="mm")
+            d.text((cx, top + 292), f"{sc * cnt:,.2f}", font=font(FH, 120), fill=m["color"], anchor="mm")
+            if win:
+                d.rounded_rectangle((cx - 110, top + 360, cx + 110, top + 412), 26, fill=m["color"])
+                d.text((cx, top + 386), "WINNER", font=font(FB, 30), fill=(10, 10, 14), anchor="mm")
+        d.text((W // 2, 880), f"margin {abs(ma - mb) * cnt:,.2f}", font=font(FR, 32), fill=fa(GREY, ease((t - 0.8) / 0.5)), anchor="mm")
+        self.confetti(img, t, [win_m["color"], win_m["color"], GOLD, WHITE, (255, 255, 255)])
         return img
 
     def frame(self, v):
@@ -591,12 +814,13 @@ def keyframes(P, out_dir):
     kd = out_dir / "keyframes"
     kd.mkdir(parents=True, exist_ok=True)
     S = P.S
-    shots = [("00_intro", 2.0)]
+    shots = [("00_intro", 1.2), ("00b_intro_end", 3.7)]
     for i in range(len(S.wins)):
         sg = S.win_seg[i]
         shots.append((f"{i + 1:02d}a_window{i + 1}_mid", sg["v0"] + 0.6 * (sg["v1"] - sg["v0"])))
         cg = [s for s in S.segs if s["kind"] == "cut" and s["win"] == i][0]
         shots.append((f"{i + 1:02d}b_break{i + 1}", cg["v1"] - 0.3))
+    shots.append(("98_final_early", S.segs[-1]["v0"] + 1.0))
     shots.append(("99_final", S.total - 1.0))
     for name, v in shots:
         P.frame(v).save(kd / f"{name}.png")

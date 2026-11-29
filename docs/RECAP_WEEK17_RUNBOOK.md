@@ -13,7 +13,7 @@ Everything below uses the **2026 `core_schedule`** (Turon's decision 2026-11-28;
 | **Wed 2027-01-06 05:00** | weekly job loads week 17 (pbp, lineups, results) and builds `mart_recap_play_points` for it |
 | Wed 2027-01-06, after the job | run `fdb recap`, review, render, hand off |
 
-Five windows, so the storyboard is 6:00 with the default `--minutes 6`. Christmas Day games are in week 16 and are not in this video.
+Five windows, so the storyboard is about 4:57 with the default `--minutes 6` (play time runs 1.25x faster than `--minutes` implies; `--minutes` is the length before that speed-up). Christmas Day games are in week 16 and are not in this video.
 
 ## A. Wednesday 2026-12-30 (after the 05:00 job)
 1. **Job health.** Open `PIPELINE_STATUS.json` (state `ok`, no failed step) and the tail of `data\logs\weekly.log`. If the machine was off at 05:00 the task catches up when it wakes; run it by hand if it has not: `PY -m fdb weekly`.
@@ -67,11 +67,11 @@ Five windows, so the storyboard is 6:00 with the default `--minutes 6`. Christma
    - Colours: the second team switches to its `alt` colour when the primaries are close; logos exist for only 15 teams, the rest show a colour chip with the abbreviation (put the missing PNGs in `C:\Users\k-ble\Desktop\NFL_Elite_Video\logos\<abbr>.png`, lowercase, to fix that).
    - Callout density: if a window is too busy, re-run with `--min-callout-pts 5`.
    - `wp_summary.json`: `calibrated` is true, `projection_flags` is short, `unplaced_starters` is empty.
-6. **Render** (about 1.5 minutes for 6:00):
+6. **Render** (about 5 minutes for 4:57):
    ```
    PY -m fdb recap --league 30590 --season 2026 --week 17
    ```
-   Add `--minutes 8` for a longer cut. Check the length with `ffprobe` (should be exactly `--minutes` x 60 s).
+   Add `--minutes 8` for a longer cut. Check the length with `ffprobe` (about 297 s at the default; the report's `total_s` is the exact length).
 7. **Hand off to CapCut.** From `output\recap\30590_2026_w17\`: `recap_30590_2026_w17.mp4` (1920x1080, 30 fps, H.264), `cues.srt` (import as captions/markers: one cue per callout), `cues.csv` (video time, player, points, running totals, win probability), `narration_draft.md` (template lines at about 2.5 words per second of on-screen hold, a starting point not a script), `keyframes\*.png` (thumbnails), `wp_curve.png`. Leave 5% margins free for overlays (the render keeps them).
 
 ## If something is wrong
