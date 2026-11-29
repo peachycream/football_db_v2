@@ -121,3 +121,16 @@ fixed_drive_result
 drive_play_count
 tackled_for_loss
 fumble_forced
+time_of_day
+desc
+kicker_player_id
+passing_yards
+rushing_yards
+receiving_yards
+safety_player_id
+lateral_receiver_player_id
+return_yards
+kickoff_returner_player_id
+punt_returner_player_id
+blocked_player_id
+fumbled_1_team

@@ -70,7 +70,7 @@ def columns(conn: sqlite3.Connection, table: str) -> list[str]:
 
 def table_hash(conn: sqlite3.Connection, table: str, where: str = "", params: tuple = ()) -> str:
     cols = [c for c in columns(conn, table) if c not in META_COLUMNS]
-    sql = f"SELECT {', '.join(cols)} FROM {table} {where}"
+    sql = f"SELECT {', '.join(chr(34) + c + chr(34) for c in cols)} FROM {table} {where}"
     rows = sorted(repr(tuple(r)) for r in conn.execute(sql, params))
     h = hashlib.sha256()
     h.update(repr(cols).encode())

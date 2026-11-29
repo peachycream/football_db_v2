@@ -659,3 +659,10 @@ name = "devy_pff_identity"
 owner = "devy.identity"
 kind = "builder"
 note = "config/devy_pff_identity.csv (Turon's approval of data/devy_pff_review.csv): CFBD id -> PFF college player id; never by name"
+
+# Phase 18c: per-play fantasy points of each starter (fdb/recap_points.py), 30590 only, completed REG weeks of the current season.
+[[table]]
+name = "mart_recap_play_points"
+owner = "recap_points.build"
+kind = "builder"
+note = "championship recap video: points per play per starter; reconciled to MFL's reported scores"

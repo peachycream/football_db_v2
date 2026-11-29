@@ -156,6 +156,24 @@ def cmd_choices(a):
         conn.close()
 
 
+def cmd_recap(a):
+    from . import recap_render, recap_wp
+    fa, fb = a.a, a.b
+    if not (fa and fb):
+        conn = recap_wp.connect_ro()
+        ids = [r[0] for r in conn.execute("SELECT DISTINCT id FROM core_mfl_weekly_results WHERE league_id = ? AND season = ? AND week = ? ORDER BY id",
+                                          (a.league, a.season, a.week))]
+        conn.close()
+        if len(ids) != 2:
+            print(f"week has {len(ids)} franchises, not a single head-to-head: pass --a and --b")
+            return 2
+        fa, fb = ids
+    rep, out = recap_render.run(a.league, a.season, a.week, fa, fb, preview=a.preview, minutes=a.minutes, min_pts=a.min_callout_pts, out=a.out)
+    print(json.dumps(rep, indent=1))
+    print("written to", out)
+    return 0 if rep["final_matches_mfl"] else 1
+
+
 def cmd_alerts(a):
     from . import alerts
     if a.test_push:
@@ -245,6 +263,17 @@ def main(argv=None):
     s.add_argument("--horizon-hours", type=float, default=14)
     s.add_argument("--test-push", action="store_true", help="send ONE test notification and nothing else")
     s.set_defaults(fn=cmd_alerts)
+    s = sub.add_parser("recap", help="championship recap video: storyboard, cue files and MP4 under output/recap/ (read-only on the DB)")
+    s.add_argument("--league", required=True)
+    s.add_argument("--season", type=int, required=True)
+    s.add_argument("--week", type=int, required=True)
+    s.add_argument("--a", help="franchise id (default: the two franchises of a single-game week)")
+    s.add_argument("--b")
+    s.add_argument("--preview", action="store_true", help="keyframes, cues and narration only; no MP4")
+    s.add_argument("--minutes", type=float, default=6.0)
+    s.add_argument("--min-callout-pts", type=float, default=2.0)
+    s.add_argument("--out")
+    s.set_defaults(fn=cmd_recap)
     sub.add_parser("parity-ownership", help="Phase 3 gate: /ownership/ owners vs the v1 oracle (see fdb/parity.py)")
     sub.add_parser("rebuild", help="rebuild the DB from data/raw with the network disabled").set_defaults(fn=lambda a: rebuild.run())
     s = sub.add_parser("weekly", help="the scheduled job")
