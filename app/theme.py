@@ -94,6 +94,7 @@ APP_ACCENT = {
     "/matchups/":    "app-league",
     "/idp/":         "app-league",
     "/defense/":     "app-league",
+    "/recap/":       "app-league",
 
     "/projections/": "app-model",
     "/aethersight/": "app-model",

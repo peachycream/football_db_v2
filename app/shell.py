@@ -7,7 +7,7 @@ from . import theme
 
 NAV_LINKS = [("/ownership/", "OWNERSHIP"), ("/viz/player", "PLAYER"), ("/viz/offense", "TEAM OFFENSE"),
              ("/viz/defense", "TEAM DEFENSE"), ("/matchups/", "MATCHUPS"), ("/matchup/", "MATCHUP CARD"), ("/devy/", "DEVY"),
-             ("/idp/", "IDP START"), ("/defense/", "DEFENSE MAP")]
+             ("/idp/", "IDP START"), ("/defense/", "DEFENSE MAP"), ("/recap/", "RECAP VIDEO")]
 
 # The hub at "/" (v1's landing page; the React pages' "Hub" link points here). Only ported apps.
 HUB_APPS = [
@@ -20,6 +20,7 @@ HUB_APPS = [
     ("/devy/", "Devy Tracker", "Your devy players and the best unrostered college players, with CFB stats, size and draft class"),
     ("/idp/", "IDP Start/Sit", "Who to start each week: snap-share trend, points by category under each league's MFL rules, stable vs big-play scoring"),
     ("/defense/", "Defense Map", "Heat map of where each defense allows targets, completions and air yards, by lane and depth, vs the league"),
+    ("/recap/", "Recap Video", "Pick a week and matchup, preview the keyframes and win-probability curve, then render the recap MP4 (league 30590)"),
 ]
 
 

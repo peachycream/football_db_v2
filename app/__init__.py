@@ -29,6 +29,8 @@ def create_app() -> Flask:
     app.register_blueprint(idp_start_bp)
     from .def_zones import bp as def_zones_bp
     app.register_blueprint(def_zones_bp)
+    from .recap import bp as recap_bp
+    app.register_blueprint(recap_bp)
     from .shell import hub_html
     app.add_url_rule("/", "home", hub_html)
     return app
