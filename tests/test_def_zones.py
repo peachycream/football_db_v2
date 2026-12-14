@@ -79,12 +79,12 @@ def _mart(rows, weeks):
     c.executescript("""
     CREATE TABLE mart_def_target_play (season INT, week INT, defteam TEXT, lane TEXT, air_yards INT, complete INT,
         yards INT, rec_td INT, route TEXT, name TEXT, position TEXT, gsis_id TEXT, defender_id TEXT, defender_name TEXT,
-        defender_pos TEXT);
+        defender_pos TEXT, offteam TEXT);
     CREATE TABLE mart_def_dropback_week (season INT, season_type TEXT, week INT, defteam TEXT, dropbacks INT, epa REAL);""")
     for i, (tm, wk, lane, ay, comp, yds, td, pos) in enumerate(rows):
-        c.execute("INSERT INTO mart_def_target_play VALUES (2026,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)",
+        c.execute("INSERT INTO mart_def_target_play VALUES (2026,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?)",
                   (wk, tm, lane, ay, comp, yds, td, f"n{i}", pos, f"g{i}",
-                   None if i == 0 else "dA" if i % 2 else "dB", None if i == 0 else "Ann" if i % 2 else "Bob", "CB"))
+                   None if i == 0 else "dA" if i % 2 else "dB", None if i == 0 else "Ann" if i % 2 else "Bob", "CB", "OFF"))
     for tm in ("AAA", "BBB", "CCC"):
         for wk in weeks:
             c.execute("INSERT INTO mart_def_dropback_week VALUES (2026,'REG',?,?,35,?)", (wk, tm, 1.0 if tm == "AAA" else -1.0))
@@ -94,6 +94,36 @@ def _mart(rows, weeks):
 ROWS = ([("AAA", w, "L", 3, 1, 10, 0, "WR") for w in (1, 2)] + [("AAA", 1, "M", 25, 0, 0, 0, "TE")] +
         [("BBB", w, "L", 3, 1, 8, 0, "WR") for w in (1, 2)] + [("BBB", 2, "R", -2, 1, 5, 0, "RB")] +
         [("CCC", 1, "L", 12, 0, 0, 0, "WR"), ("CCC", 2, "L", 12, 1, 20, 1, "WR")])
+
+
+class Receiver(unittest.TestCase):
+    """The receiver search list and the receiver's own zones (across every defense), by his gsis id."""
+    def setUp(self):
+        self.c = _mart(ROWS, (1, 2))
+        # one receiver ("rx") with targets spread over several zones and weeks, against different defenses
+        for wk, tm, lane, ay, comp, yds, td in [(1, "AAA", "L", 3, 1, 10, 0), (1, "BBB", "L", 4, 1, 6, 0), (2, "CCC", "L", 2, 0, 0, 0),
+                                                (2, "AAA", "M", 25, 1, 40, 1), (2, "BBB", "R", -3, 1, 4, 0)]:
+            self.c.execute("INSERT INTO mart_def_target_play VALUES (2026,?,?,?,?,?,?,?,NULL,'Rex Receiver','RB','rx',NULL,NULL,NULL,'KC')",
+                           (wk, tm, lane, ay, comp, yds, td))
+
+    def test_search_list_is_most_targeted_first_with_team_and_position(self):
+        rows = Z.receivers(self.c)
+        self.assertEqual(rows[0]["id"], "rx")
+        self.assertEqual((rows[0]["name"], rows[0]["pos"], rows[0]["team"], rows[0]["t"], rows[0]["c"]), ("Rex Receiver", "RB", "KC", 5, 4))
+        self.assertEqual(len({r["id"] for r in rows}), len(rows))
+
+    def test_zones_sum_to_his_targets_and_yards_count_only_catches(self):
+        d = Z.receiver_zones(self.c, "rx")
+        self.assertEqual(sum(x["t"] for x in d["cells"]), d["total"]["t"])
+        self.assertEqual(d["total"], {"t": 5, "c": 4, "yd": 60, "td": 1})
+        cell = next(x for x in d["cells"] if x["lane"] == "L" and x["label"] == "0-4")
+        self.assertEqual((cell["t"], cell["c"], cell["yd"]), (3, 2, 16))          # 3 L-0-4 targets (air yds 3, 4, 2); 2 caught
+
+    def test_window_and_errors(self):
+        self.assertEqual(Z.receiver_zones(self.c, "rx", None, 1)["total"]["t"], 2)
+        self.assertEqual(Z.receiver_zones(self.c, "rx", 1)["total"]["t"], 3)        # last 1 week = week 2
+        self.assertIn("error", Z.receiver_zones(self.c, "nobody"))
+        self.assertIn("error", Z.receiver_zones(self.c, "rx", None, 9))
 
 
 class Build(unittest.TestCase):

@@ -5,6 +5,7 @@ the page. One defense at a time, with a position filter and a weeks window; the 
 the browser without another request.
 """
 import json
+import re
 import sqlite3
 import threading
 
@@ -70,6 +71,47 @@ def api_data():
     return Response(json.dumps(data), mimetype="application/json")
 
 
+def _cached(key, fn):
+    key = (*key, _mtime())
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    conn = _db()
+    try:
+        val = fn(conn)
+    finally:
+        conn.close()
+    with _lock:
+        if len(_cache) > 400:
+            _cache.clear()
+        _cache[key] = val
+    return val
+
+
+@bp.route("/api/defense/receivers")
+def api_receivers():
+    try:
+        rows = _cached(("rcv",), def_zones.receivers)
+    except Exception as e:
+        return Response(json.dumps({"error": f"{type(e).__name__}: {e}"}), status=500, mimetype="application/json")
+    return Response(json.dumps(rows), mimetype="application/json")
+
+
+@bp.route("/api/defense/receiver")
+def api_receiver():
+    rid = request.args.get("id") or ""
+    last_n, week = request.args.get("last", type=int), request.args.get("week", type=int)
+    if not re.fullmatch(r"[0-9A-Za-z_\-]{1,24}", rid):
+        abort(400)
+    if (last_n is not None and not 1 <= last_n <= 30) or (week is not None and not 1 <= week <= 30):
+        abort(400)
+    try:
+        data = _cached(("rz", rid, last_n, week), lambda c: def_zones.receiver_zones(c, rid, last_n, week))
+    except Exception as e:
+        return Response(json.dumps({"error": f"{type(e).__name__}: {e}"}), status=500, mimetype="application/json")
+    return Response(json.dumps(data), status=404 if data.get("error") else 200, mimetype="application/json")
+
+
 @bp.route(PATH)
 def page():
     conn = _db()
@@ -126,6 +168,14 @@ PAGE = r"""
 .dz .dt tr.pl{cursor:pointer}.dz .dt tr.pl:hover td{background:var(--surf-2)}.dz .dt tr.sel td{background:rgb(var(--accent-rgb)/.14)}
 .dz .dt .ps{display:inline-block;min-width:34px;text-align:center;border-radius:6px;padding:1px 6px;font-size:.68rem;font-weight:800;background:var(--surf-3);color:var(--tx-mut);margin-left:8px}
 .dz .err{color:var(--bad);font-weight:700}
+.dz .rs{position:relative}
+.dz .rs input{background:var(--surf-3);color:var(--tx);border:1px solid var(--edge);border-radius:8px;padding:7px 10px;font:inherit;font-size:.85rem;width:230px}
+.dz .rl{position:absolute;top:100%;left:0;margin-top:4px;min-width:340px;max-height:320px;overflow:auto;background:var(--surf-1);border:1px solid var(--edge);border-radius:8px;z-index:30;display:none;box-shadow:var(--shadow-2)}
+.dz .rl div{padding:6px 10px;cursor:pointer;display:flex;justify-content:space-between;gap:14px;font-size:.82rem}
+.dz .rl div:hover,.dz .rl div.hl{background:var(--surf-2)}
+.dz .rl div span{color:var(--tx-mut);font-size:.74rem;white-space:nowrap}
+.dz .rl p{padding:8px 10px;color:var(--tx-dim);font-size:.78rem}
+.dz .rbox{display:inline-block;width:12px;height:12px;border:2px solid #8fa8ff;background:rgba(111,140,255,.3);border-radius:3px;vertical-align:-2px;margin-right:5px}
 </style>
 <div class="dz">
   <h1>DEFENSE MAP</h1>
@@ -135,7 +185,12 @@ PAGE = r"""
     <span class="lbl">Defense</span><select id="team"></select>
     <span class="lbl" style="margin-left:8px">Targets to</span><span id="pos"></span>
     <span class="lbl" style="margin-left:8px">Window</span><select id="win"></select>
+    <span class="lbl" style="margin-left:8px">Receiver overlay</span>
+    <span class="rs"><input id="rq" type="search" placeholder="Search receivers…" autocomplete="off"><div class="rl" id="rl"></div></span>
+    <span class="chip" id="rclr" style="display:none">Clear</span>
+    <span id="rcore" style="display:none"><span class="lbl">Box holds</span><span id="rcc"></span></span>
   </div>
+  <p class="note" id="rsum" style="margin:-4px 0 10px"></p>
   <div id="err" class="err"></div>
   <div class="card" id="card" style="display:none">
     <div class="head">
@@ -161,7 +216,8 @@ PAGE = r"""
 const BOOT = __BOOT__;
 const METRICS = [["targets","Targets"],["completions","Completions"],["comp_pct","Completion %"],["air_yards","Air yards"]];
 const POS = ["ALL","WR","TE","RB"];
-const S = {team: BOOT.default, pos: "ALL", last: "", week: "", metric: "targets", dots: true, routes: false, td: true, names: false, sel: null, data: null};
+const S = {team: BOOT.default, pos: "ALL", last: "", week: "", metric: "targets", dots: true, routes: false, td: true, names: false, sel: null, data: null,
+           rcv: null, rdata: null, core: 50, rlist: []};
 const $ = id => document.getElementById(id);
 const FW = 880, FH = 470, OX = 60, OY = 40, TOPW = 0.8;        // flat heat canvas, then perspective-projected
 const Y0 = -8, Y1 = 50;                                         // yards shown: behind LOS to +50
@@ -209,6 +265,40 @@ function draw(){
     const [xa, ya] = proj(0,y), [xb] = proj(FW,y);
     ctx.drawImage(bl, 0, y, FW, 1, xa, ya, xb-xa, 1.2);
   }
+  // 2b. receiver overlay: translucent box over the zones where his catches come from
+  let labels = null;
+  if (S.rdata && S.rdata.total.c){
+    const R = S.rdata, core = coreSet(R), mx = Math.max(...R.cells.map(c=>c.c));
+    const quad = c => { const [x0,x1] = laneRange(c.lane), [ya,yb] = BAND_EDGES[c.band], t = yFlat(yb), bt = yFlat(ya);
+      return [proj(x0,t), proj(x1,t), proj(x1,bt), proj(x0,bt)]; };
+    for (const c of R.cells){
+      if (!c.c) continue;
+      const q = quad(c), inCore = core.has(c.lane+c.band);
+      ctx.fillStyle = `rgba(111,140,255,${(inCore ? 0.16 : 0.05) + 0.34*c.c/mx})`;
+      ctx.beginPath(); q.forEach(([px,py],i)=>i ? ctx.lineTo(px,py) : ctx.moveTo(px,py)); ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = "#8fa8ff"; ctx.lineWidth = 3; ctx.lineCap = "round";
+    const has = (li,bi) => core.has("LMR"[li]+bi);
+    for (const c of R.cells){
+      const li = "LMR".indexOf(c.lane), bi = c.band; if (!core.has(c.lane+bi)) continue;
+      const [tl,tr,br,bl2] = quad(c), seg = (a,b) => { ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); };
+      if (!has(li-1,bi)) seg(tl,bl2);
+      if (!has(li+1,bi)) seg(tr,br);
+      if (!has(li,bi+1)) seg(tl,tr);
+      if (!has(li,bi-1)) seg(bl2,br);
+    }
+    labels = () => {      // caught/targeted per boxed zone, drawn last so dots never cover it
+      ctx.font = "700 12px system-ui,sans-serif"; ctx.textAlign = "center";
+      for (const c of R.cells){       // a small pill at the top of each boxed zone, on its own dark background
+        if (!core.has(c.lane+c.band)) continue;
+        const q = quad(c), cx = (q[0][0]+q[1][0])/2, t = `${c.c}/${c.t}`, w = ctx.measureText(t).width + 12, h = 18;
+        const y0 = q[0][1] + 5, x0 = cx - w/2;
+        ctx.fillStyle = "rgba(10,14,26,.92)"; ctx.strokeStyle = "#8fa8ff"; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 9); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#dfe7ff"; ctx.fillText(t, cx, y0 + 13);
+      }
+    };
+  }
   // 3. yard lines, lane dividers, labels
   ctx.lineWidth = 1; ctx.font = "600 15px system-ui,sans-serif";
   for (const yd of [0,10,20,30,40,50]){
@@ -241,26 +331,35 @@ function draw(){
   for (const {d,x,y} of dots){
     const [px,py] = proj(x,y); LAST.push({d,px,py});
     if (S.dots){
-      ctx.globalAlpha = on(d) ? 1 : 0.12;
+      const mine = S.rcv && d.id === S.rcv;                                   // with a receiver overlay on, everyone else's dots step back
+      ctx.globalAlpha = !on(d) ? 0.12 : (S.rdata && !mine ? 0.35 : 1);
       ctx.fillStyle = d.c ? "#5ad278" : "#eef0fa"; ctx.strokeStyle = "rgba(10,14,26,.7)"; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(px,py,on(d) ? (d.c?4.4:3.8) : (d.c?3.6:3),0,7); ctx.fill(); ctx.stroke();
+      if (S.rcv && d.id === S.rcv){ ctx.strokeStyle = "#8fa8ff"; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(px,py,8,0,7); ctx.stroke(); }
       ctx.globalAlpha = 1;
     }
   }
   if (S.names){   // covering defender's surname + position beside each target (all, or the selected defender's)
     ctx.font = "600 10px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(10,14,26,.85)";
-    for (const {d} of dots){
-      if (!d.did || !on(d)) continue;
-      const h = LAST.find(q=>q.d===d), t = `${surname(d.dn)} ${d.dp||""}`.trim();
-      ctx.fillStyle = "#cfe0ff"; ctx.strokeText(t, h.px+6, h.py+3); ctx.fillText(t, h.px+6, h.py+3);
+    const placed = [];            // label boxes already drawn: a label that would overlap one is skipped (isolate a defender to see them all)
+    for (const h of LAST){
+      const d = h.d; if (!d.did || !on(d)) continue;
+      if (S.rdata && !S.sel && d.id !== S.rcv) continue;       // receiver overlay on: name only the defenders who covered HIM
+      const t = `${surname(d.dn)} ${d.dp||""}`.trim(), w = ctx.measureText(t).width, bx = {x0: h.px+6, x1: h.px+6+w, y0: h.py-6, y1: h.py+6};
+      if (placed.some(p=>bx.x0 < p.x1 && bx.x1 > p.x0 && bx.y0 < p.y1 && bx.y1 > p.y0)) continue;
+      placed.push(bx);
+      ctx.fillStyle = "#cfe0ff"; ctx.strokeText(t, bx.x0, h.py+3); ctx.fillText(t, bx.x0, h.py+3);
     }
   }
   if (S.td) for (const {d,x,y} of dots){ if(!d.td) continue;
     const [px,py] = proj(x,y);
     ctx.fillStyle = "#14192b"; ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(px,py,14,0,7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#f2c94c"; ctx.font = "800 11px system-ui,sans-serif"; ctx.textAlign="center"; ctx.fillText("TD",px,py+4);
+    const r = S.rdata ? 8 : 11; ctx.globalAlpha = S.rdata ? 0.55 : 1; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px,py,r,0,7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f2c94c"; ctx.font = `800 ${S.rdata ? 7.5 : 9.5}px system-ui,sans-serif`; ctx.textAlign="center"; ctx.fillText("TD",px,py+(S.rdata ? 2.7 : 3.4));
+    ctx.globalAlpha = 1;
   }
+  if (labels) labels();
 }
 
 // Stylized route paths (flat coords). FTN charts the targeted receiver's route LABEL, not coordinates, so the
@@ -287,6 +386,45 @@ function routePath(d, ex, ay){
     case "Texas/Angle": return [start(ex+dirIn*3*X), [ex+dirIn*3*X, yFlat(ay*0.6)], e];
     default: return [start(ex), e];
   }
+}
+
+// The fewest zones that hold S.core % of the receiver's catches (most catches first; yards break ties).
+function coreSet(R){
+  const cs = R.cells.filter(c=>c.c).sort((a,b)=>b.c-a.c || b.yd-a.yd), need = R.total.c*S.core/100, out = new Set();
+  let got = 0; for (const c of cs){ if (got >= need) break; out.add(c.lane+c.band); got += c.c; }
+  return out;
+}
+function rcvSummary(){
+  const R = S.rdata, el = $("rsum");
+  $("rclr").style.display = $("rcore").style.display = R ? "" : "none";
+  if (!R){ el.textContent = ""; return; }
+  const T = R.total, core = coreSet(R), lanes = {L:"left",M:"middle",R:"right"};
+  const zones = [...core].map(k=>{ const c = R.cells.find(x=>x.lane+x.band===k); return `${lanes[c.lane]} ${c.label}`; }).join(", ");
+  el.innerHTML = "";
+  const b = document.createElement("span"); b.className = "rbox"; el.appendChild(b);
+  el.appendChild(document.createTextNode(T.t ? `${R.name} (${R.pos}, ${R.team}): ${T.t} targets, ${T.c} caught (${(T.c/T.t*100).toFixed(1)}%), ${T.yd} yards, ${T.td} TD in the selected window. `
+    + `The blue box is the ${core.size} zone${core.size===1?"":"s"} holding ${S.core}% of his catches (${zones}); numbers are caught/targeted in that zone, shading deepens with catches. Rings on the map are his targets against this defense.`
+    : `${R.name} has no charted targets in this window.`));
+}
+async function loadRcv(){
+  if (!S.rcv){ S.rdata = null; rcvSummary(); draw(); return; }
+  const q = new URLSearchParams({id: S.rcv}); if (S.last) q.set("last", S.last); if (S.week) q.set("week", S.week);
+  const r = await fetch("/api/defense/receiver?" + q), j = await r.json();
+  if (j.error){ $("err").textContent = j.error; S.rdata = null; } else { $("err").textContent = ""; S.rdata = j; }
+  rcvSummary(); draw();
+}
+function pickRcv(x){
+  S.rcv = x ? x.id : null; $("rq").value = x ? `${x.name} (${x.pos}, ${x.team})` : ""; $("rl").style.display = "none"; loadRcv();
+}
+function rcvSearch(){
+  const q = $("rq").value.trim().toLowerCase(), terms = q.split(/\s+/).filter(Boolean), box = $("rl");
+  const hits = S.rlist.filter(x=>{ const h = `${x.name} ${x.pos} ${x.team}`.toLowerCase(); return terms.every(t=>h.includes(t)); }).slice(0, 14);
+  box.innerHTML = "";
+  if (!hits.length){ const p = document.createElement("p"); p.textContent = S.rlist.length ? "No receiver matches." : "Loading receivers…"; box.appendChild(p); }
+  hits.forEach((x,i)=>{ const d = document.createElement("div"); if (i===0) d.className = "hl"; d.dataset.i = i;
+    const a = document.createElement("b"); a.textContent = x.name; const s = document.createElement("span"); s.textContent = `${x.pos} · ${x.team} · ${x.t} tgt`;
+    d.append(a, s); d.onmousedown = ev => { ev.preventDefault(); pickRcv(x); }; box.appendChild(d); });
+  box._hits = hits; box.style.display = "block";
 }
 
 const surname = n => n ? n.trim().split(/\s+/).slice(1).join(" ") || n : "?";
@@ -339,6 +477,7 @@ async function load(){
   const r = await fetch("/api/defense/data?" + q), j = await r.json();
   if (j.error){ $("err").textContent = j.error; return; }
   $("err").textContent = ""; S.data = j; winOptions(); render();
+  if (S.rcv) loadRcv();                       // the receiver box follows the same week window
 }
 function chips(el, items, get, set){
   el.innerHTML = "";
@@ -355,6 +494,20 @@ function init(){
   chips($("met"), METRICS, k=>S.metric===k, k=>{ S.metric = k; draw(); });
   const OVS = [["dots","Targets"],["routes","Route lines"],["td","TDs"],["names","Defender names"]];
   chips($("ov"), OVS, k=>S[k], k=>{ S[k] = !S[k]; chips($("ov"), OVS, kk=>S[kk], kk=>{ S[kk] = !S[kk]; draw(); }); draw(); });
+  const rq = $("rq"), rl = $("rl");
+  fetch("/api/defense/receivers").then(r=>r.json()).then(j=>{ S.rlist = Array.isArray(j) ? j : []; if (document.activeElement === rq) rcvSearch(); });
+  rq.onfocus = () => { rq.select(); rcvSearch(); };
+  rq.oninput = rcvSearch;
+  rq.onblur = () => { rl.style.display = "none"; const R = S.rdata; rq.value = R ? `${R.name} (${R.pos}, ${R.team})` : ""; };
+  rq.onkeydown = ev => {
+    const items = [...rl.querySelectorAll("div")]; let i = items.findIndex(d=>d.classList.contains("hl"));
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp"){ ev.preventDefault(); if (i >= 0) items[i].classList.remove("hl");
+      i = Math.max(0, Math.min(items.length-1, i + (ev.key === "ArrowDown" ? 1 : -1))); if (items[i]){ items[i].classList.add("hl"); items[i].scrollIntoView({block:"nearest"}); } }
+    else if (ev.key === "Enter"){ ev.preventDefault(); if (i >= 0 && rl._hits) pickRcv(rl._hits[+items[i].dataset.i]); }
+    else if (ev.key === "Escape"){ rq.blur(); }
+  };
+  $("rclr").onclick = () => pickRcv(null);
+  chips($("rcc"), [[50,"50% of catches"],[70,"70%"],[90,"90%"]], k=>S.core===k, k=>{ S.core = k; rcvSummary(); draw(); });
   const cv = $("cv"), tip = $("tip");
   cv.onmousemove = ev => {
     const r = cv.getBoundingClientRect(), k = cv.width / r.width, x = (ev.clientX - r.left)*k, y = (ev.clientY - r.top)*k;

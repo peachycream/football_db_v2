@@ -35,6 +35,62 @@ def _weeks(conn, season):
         "SELECT DISTINCT week FROM mart_def_dropback_week WHERE season = ? ORDER BY week", (season,))]
 
 
+def _window(all_weeks, last_n, week):
+    """The weeks a request covers; None when a single requested week has no data."""
+    if week is not None:
+        return [week] if week in all_weeks else None
+    return all_weeks[-last_n:] if last_n else all_weeks
+
+
+def receivers(conn) -> list[dict]:
+    """Every WR / TE / RB with a charted target this season, most-targeted first (the search list). Keyed by the
+    targeted player's own gsis id (the name is only for display); team and position are as of his latest week."""
+    season = _season(conn)
+    if season is None:
+        return []
+    by = {}
+    for r in conn.execute("SELECT gsis_id, name, position, offteam, week, complete FROM mart_def_target_play "
+                          "WHERE season = ? AND position IN ('WR','TE','RB') ORDER BY week", (season,)):
+        x = by.setdefault(r["gsis_id"], {"id": r["gsis_id"], "name": None, "pos": None, "team": None, "t": 0, "c": 0})
+        x["t"] += 1
+        x["c"] += r["complete"]
+        x["name"] = r["name"] or x["name"]
+        x["pos"], x["team"] = r["position"], r["offteam"]          # ordered by week: the latest wins
+    out = [x for x in by.values() if x["name"]]
+    out.sort(key=lambda x: (-x["t"], x["name"]))
+    return out
+
+
+def receiver_zones(conn, rid: str, last_n: int | None = None, week: int | None = None) -> dict:
+    """One receiver's targets / catches / yards in the same 3 x 7 zones, across every defense in the window."""
+    season = _season(conn)
+    if season is None:
+        return {"error": "mart_def_target_play is empty"}
+    all_weeks = _weeks(conn, season)
+    weeks = _window(all_weeks, last_n, week)
+    if weeks is None:
+        return {"error": f"no data for week {week}", "all_weeks": all_weeks}
+    rows = conn.execute("SELECT lane, air_yards, complete, yards, rec_td, name, position, offteam, week "
+                        "FROM mart_def_target_play WHERE season = ? AND gsis_id = ? ORDER BY week", (season, rid)).fetchall()
+    if not rows:
+        return {"error": f"unknown receiver {rid}"}
+    last = rows[-1]
+    cells = [[{"t": 0, "c": 0, "yd": 0, "td": 0} for _ in BANDS] for _ in LANES]
+    tot = {"t": 0, "c": 0, "yd": 0, "td": 0}
+    for r in rows:
+        if not weeks[0] <= r["week"] <= weeks[-1]:
+            continue
+        x = cells[LANES.index(r["lane"])][band_of(r["air_yards"])]
+        for k, v in (("t", 1), ("c", r["complete"]), ("yd", (r["yards"] or 0) if r["complete"] else 0), ("td", r["rec_td"])):
+            x[k] += v
+            tot[k] += v
+    return {"id": rid, "name": next((r["name"] for r in reversed(rows) if r["name"]), rid),
+            "pos": "RB" if last["position"] == "FB" else last["position"], "team": last["offteam"],
+            "weeks": [weeks[0], weeks[-1]], "total": tot, "bands": [b[2] for b in BANDS],
+            "cells": [{"lane": LANES[li], "band": bi, "label": BANDS[bi][2], **cells[li][bi]}
+                      for li in range(len(LANES)) for bi in range(len(BANDS))]}
+
+
 def _rows(conn, season, weeks, pos):
     sql = ("SELECT defteam, week, lane, air_yards, complete, yards, rec_td, route, name, position, gsis_id, "
            "defender_id, defender_name, defender_pos "
@@ -100,12 +156,9 @@ def build(conn, team: str, pos: str = "ALL", last_n: int | None = None, week: in
     all_weeks = _weeks(conn, season)
     if not all_weeks:
         return {"error": f"no dropback weeks for {season}"}
-    if week is not None:
-        if week not in all_weeks:
-            return {"error": f"no data for week {week}", "all_weeks": all_weeks}
-        weeks = [week]
-    else:
-        weeks = all_weeks[-last_n:] if last_n else all_weeks
+    weeks = _window(all_weeks, last_n, week)
+    if weeks is None:
+        return {"error": f"no data for week {week}", "all_weeks": all_weeks}
     pos = pos if pos in POSITIONS else "ALL"
     rows = _rows(conn, season, weeks, pos)
     agg = _agg(rows)
