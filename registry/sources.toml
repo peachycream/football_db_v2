@@ -752,3 +752,16 @@ name = "mart_recap_play_points"
 owner = "recap_points.build"
 kind = "builder"
 note = "championship recap video: points per play per starter; reconciled to MFL's reported scores"
+
+# Phase 19: roster value (fdb/roster_value.py). My franchises, REG weeks, lineup impact = best lineup with a player - without him.
+[[table]]
+name = "mart_roster_value_week"
+owner = "roster_value.build"
+kind = "builder"
+note = "one row per rostered player-week of my franchises (MFL id): status, score, in the best lineup, lineup impact; devy ids 0800-0999 excluded"
+
+[[table]]
+name = "mart_roster_value_lineup"
+owner = "roster_value.build"
+kind = "builder"
+note = "one row per franchise-week: best lineup points, started points, MFL opt_pts (parity check)"
