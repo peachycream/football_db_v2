@@ -11,6 +11,8 @@ Status: SPEC ONLY, 2026-12-19. Nothing built. Gate: Turon approves this spec (an
 
 - Time per pick: 12 s default (3 s card, 8 s film, 1 s transition) — Turon 2026-12-23.
 - Headshots: a silhouette placeholder is acceptable until nflverse publishes the rookie's photo; no extra headshot source — Turon 2026-12-23.
+- Pool: **all rookies** (NFL-drafted players), not devy/college placeholders — Turon 2026-12-23. Picks map MFL id -> `gsis_id` through `player_ids`; devy ids 0800-0999 are out of scope.
+- Commentary: **wanted** — Turon 2026-12-23. Form (on-screen text, voiceover, or both) not yet stated; `fdb/matchup_commentary.py` is the existing precedent to check before designing.
 
 ## Scope
 One video per round; this phase = Round 1 (16 picks: 30590 has 16 franchises). Round 2+ is the same code with `--round N`.
@@ -43,9 +45,9 @@ A pick with no headshot renders a silhouette card; it is never filled by name se
 
 ## Open items for Turon
 1. What from the inspiration video must be copied (pick-clock countdown, split-screen, music, lower-thirds, sound stings)? A list or screenshots, since I cannot open YouTube.
-2. ~~Time per pick~~ SETTLED: 12 s. Still open: commentary text/voiceover (ElevenLabs stays out of scope unless asked).
+2. ~~Time per pick~~ SETTLED: 12 s. Commentary wanted; form (text vs voiceover) still open.
 3. ~~Headshot fallback~~ SETTLED: silhouette.
-4. Does 30590's rookie draft include devy/college players only, or all rookies? (MFL devy ids 0800–0999 are league-scoped placeholders and never map by name.)
+4. ~~Pool~~ SETTLED: all rookies.
 
 ## Not in scope
 Fetching or downloading film, any name-based matching, other leagues, a job queue, voiceover.
