@@ -765,3 +765,11 @@ name = "mart_roster_value_lineup"
 owner = "roster_value.build"
 kind = "builder"
 note = "one row per franchise-week: best lineup points, started points, MFL opt_pts (parity check)"
+
+# Phase 20a: the league's draft, one row per slot (made or not). Feeds the rookie-draft video (PHASE20_SPEC.md).
+[[table]]
+name = "core_mfl_draft_results"
+owner = "mfl.draft_results"
+source = "MFL export TYPE=draftResults, draftUnit[].draftPick[] verbatim; raw endpoint shared with fdb/parity.py"
+grain = "league"
+weekly = true

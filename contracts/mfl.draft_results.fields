@@ -1,0 +1,8 @@
+# Pick fields: franchise, player, timestamp seen live in fdb/parity.py (v1 parity, 2026-08 draft of 60398).
+# round and pick are from MFL's documented draftPick element and are UNVERIFIED until the first Windows load
+# (Phase 20a gate): if the live file lacks either, the load fails and writes nothing. A missing field fails the load.
+round
+pick
+franchise
+player
+timestamp

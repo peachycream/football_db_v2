@@ -49,7 +49,7 @@ A pick with no headshot renders a silhouette card; it is never filled by name se
 - Clips and renders stay out of git (under `NFL_Elite_Video\` / `output\`). Clip rights are Turon's responsibility.
 
 ## Sub-phases (one per session; each stops at its gate)
-- **20a — draft results loader.** `mfl.draft_results` loader + `core_mfl_draft_results`, registry owner, contract recorded from the live file, joins `fdb weekly` (rule 11). Checks: picks = rounds x franchises, no pick twice, every drafted id maps to `gsis_id` or is listed as unmapped. Gate: 2026 Round 1 reconciles to MFL's draft page, idempotent re-run.
+- **20a — draft results loader. BUILT 2026-12-23 (cloud); gate = first Windows load + reconcile, see REBUILD_LOG.** `mfl.draft_results` loader + `core_mfl_draft_results`, registry owner, contract recorded from the live file, joins `fdb weekly` (rule 11). Checks: picks = rounds x franchises, no pick twice, every drafted id maps to `gsis_id` or is listed as unmapped. Gate: 2026 Round 1 reconciles to MFL's draft page, idempotent re-run.
 - **20b — `mart_draft_pick_card`** view (rule 10: apps read marts only): pick, franchise, player, headshot URL, stat counts. Rates computed at read time.
 - **20c — watch list + clip manifest validators** (`fdb draft-clips --check`): every clip file exists, probes with ffprobe, duration within bounds, every `pff_id` is a loaded NCAA id; reports prospects with no clip.
 - **20d — storyboard + render** (`fdb draft-video --league 30590 --season 2026 --round 1 [--preview]`): keyframes first for Turon's review, then MP4. Gate: duration equals storyboard to the frame, as in 18e.

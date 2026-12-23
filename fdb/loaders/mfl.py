@@ -842,6 +842,95 @@ class LivePlayersLoader(LiveScoresLoader):
         return ([f"{scope.label}: live starters do not add to the live score for {[tuple(b) for b in bad[:3]]}"] if bad else [])
 
 
+# ---------------------------------------------------------- draftResults ----
+class DraftResultsLoader(MflLoader):
+    """Phase 20a: one row per draft SLOT (made or not) of a league's draft, season grain per league.
+
+    MFL TYPE=draftResults -> draftResults.draftUnit[].draftPick[]. The pick fields are kept verbatim
+    (round, pick, franchise, player, timestamp, comments); the unit's own scalar attributes are stored
+    as canonical JSON text under the source element's name `draftUnit` (a division draft has several
+    units; the key is (franchise, round, pick), unique across them). An unmade slot has a blank player
+    and timestamp. `player` is the MFL player id exactly as served; mapping to gsis_id happens only in
+    `player_ids` (rule 1), never here. Pick assets that are not players (FP_/DP_ ids) are refused."""
+    id = "mfl.draft_results"
+    table = "core_mfl_draft_results"
+    mfl_type = "draftResults"
+    endpoint = "draftResults"    # the same raw endpoint fdb/parity.py already writes
+    SETTLE = timedelta(days=1)   # a commissioner can correct a pick; final only a day after the last one
+
+    def fetch(self, partition):
+        body, params = super().fetch(partition)
+        self._fetched = self._summary(body)     # fw.fetch calls raw_is_final right after, with no payload
+        return body, params
+
+    @staticmethod
+    def _units(payload: bytes):
+        return api.as_list((json.loads(payload).get("draftResults") or {}).get("draftUnit"))
+
+    @classmethod
+    def _summary(cls, payload: bytes) -> dict:
+        picks = [pk for u in cls._units(payload) for pk in api.as_list(u.get("draftPick"))]
+        made = [pk for pk in picks if pk.get("player")]
+        stamps = [int(pk["timestamp"]) for pk in made if pk.get("timestamp")]
+        return {"slots": len(picks), "made": len(made), "last": max(stamps) if stamps else None}
+
+    def raw_is_final(self, conn, partition):
+        if schedule.season_is_closed(conn, self._split(partition)[0]):
+            return True
+        s = getattr(self, "_fetched", None)
+        if not s or not s["slots"] or s["made"] != s["slots"] or not s["last"]:
+            return False        # empty, or any slot still open: never served from cache
+        from datetime import datetime, timezone
+        return utcnow() - datetime.fromtimestamp(s["last"], timezone.utc) >= self.SETTLE
+
+    def parse(self, payload):
+        rows = []
+        for u in self._units(payload):
+            attrs = json.dumps(_canon({k: v for k, v in u.items() if not isinstance(v, (dict, list))}), sort_keys=True)
+            for pk in api.as_list(u.get("draftPick")):
+                rows.append({**{k: _text(v) for k, v in pk.items()}, "draftUnit": attrs})
+        if not rows:   # no slots carry no field names to check; emptiness is decided by empty_is_valid
+            return list(self.expected_fields()), rows
+        fields = sorted({k for r in rows for k in r})
+        return fields, rows
+
+    def empty_is_valid(self, conn, scope):
+        """A league with no draft has an empty payload: valid, but only where nothing is stored to wipe."""
+        return conn.execute("SELECT COUNT(*) FROM core_mfl_draft_results WHERE season = ? AND league_id = ?",
+                            (scope.season, scope.league)).fetchone()[0] == 0
+
+    def checks(self, conn, scope):
+        q = (scope.season, scope.league)
+        t, fails = self.table, []
+        stray = conn.execute(f"""SELECT DISTINCT d.franchise FROM {t} d WHERE d.season = ? AND d.league_id = ?
+                                 AND NOT EXISTS (SELECT 1 FROM core_mfl_franchises f WHERE f.season = d.season
+                                 AND f.league_id = d.league_id AND f.id = d.franchise)""", q).fetchall()
+        if stray:
+            fails.append(f"{scope.label}: draft franchises not in core_mfl_franchises: {[r[0] for r in stray]}")
+        dup = conn.execute(f"""SELECT draftUnit, round, pick, COUNT(*) FROM {t} WHERE season = ? AND league_id = ?
+                               GROUP BY draftUnit, round, pick HAVING COUNT(*) > 1""", q).fetchall()
+        if dup:
+            fails.append(f"{scope.label}: a slot (round, pick) is held by two franchises: {[tuple(r)[:3] for r in dup[:5]]}")
+        twice = conn.execute(f"""SELECT draftUnit, player, COUNT(*) FROM {t} WHERE season = ? AND league_id = ?
+                                 AND player IS NOT NULL GROUP BY draftUnit, player HAVING COUNT(*) > 1""", q).fetchall()
+        if twice:
+            fails.append(f"{scope.label}: a player drafted twice in one draft: {[tuple(r)[:2] for r in twice[:5]]}")
+        bad = conn.execute(f"""SELECT round, pick, player FROM {t} WHERE season = ? AND league_id = ? AND player IS NOT NULL
+                               AND player GLOB '*[^0-9]*'""", q).fetchall()
+        if bad:
+            fails.append(f"{scope.label}: a drafted 'player' that is not an MFL player id (pick asset?): {[tuple(r) for r in bad[:5]]}")
+        nots = conn.execute(f"""SELECT round, pick FROM {t} WHERE season = ? AND league_id = ? AND player IS NOT NULL
+                                AND timestamp IS NULL""", q).fetchall()
+        if nots:
+            fails.append(f"{scope.label}: made picks with no timestamp: {[tuple(r) for r in nots[:5]]}")
+        off = conn.execute(f"""SELECT round, pick, timestamp FROM {t} WHERE season = ? AND league_id = ? AND timestamp IS NOT NULL
+                               AND CAST(strftime('%Y', timestamp, 'unixepoch') AS INTEGER) NOT BETWEEN ? AND ?""",
+                           (*q, scope.season - 1, scope.season + 1)).fetchall()
+        if off:
+            fails.append(f"{scope.label}: pick timestamps outside {scope.season - 1}-{scope.season + 1}: {[tuple(r) for r in off[:5]]}")
+        return fails
+
+
 LOADERS = (LeagueLoader, DivisionsLoader, ConferencesLoader, FranchisesLoader, RostersLoader,
            RulesLoader, PlayerScoresLoader, PlayersLoader, WeeklyResultsLoader, LineupsLoader, ProjectedScoresLoader, UpcomingGamesLoader, UpcomingLineupsLoader,
-           LiveScoresLoader, LivePlayersLoader)
+           LiveScoresLoader, LivePlayersLoader, DraftResultsLoader)
