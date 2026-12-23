@@ -13,6 +13,14 @@ Status: SPEC ONLY, 2026-12-19. Nothing built. Gate: Turon approves this spec (an
 - Headshots: a silhouette placeholder is acceptable until nflverse publishes the rookie's photo; no extra headshot source — Turon 2026-12-23.
 - Pool: **all rookies** (NFL-drafted players), not devy/college placeholders — Turon 2026-12-23. Picks map MFL id -> `gsis_id` through `player_ids`; devy ids 0800-0999 are out of scope.
 - Commentary: **wanted** — Turon 2026-12-23. Form (on-screen text, voiceover, or both) not yet stated; `fdb/matchup_commentary.py` is the existing precedent to check before designing.
+- Commentary form: **on-screen text AND voiceover** — Turon 2026-12-23. This reverses Phase 18's "voiceover out of scope" for this video only.
+
+## Commentary design (proposed, not built)
+- One script per pick, generated from `mart_draft_pick_card` facts only (counts, draft slot, college line, combine). No claim that is not in a table; a sentence with no backing field is not written. Turon edits the script before audio is made.
+- Budget: about 2.5 words per second (Phase 18e figure), so a 12 s pick holds roughly 25-30 words of voiceover; the on-screen text is a shorter 1-2 line version of the same facts.
+- Voiceover through a text-to-speech service (ElevenLabs is the Phase 18 candidate). Needs a key in `.env` (never committed, rule on secrets), a network call on Windows only, and a **new decision of record on voice and cost**. Audio files are cached by script hash so a re-render never re-bills; a changed script regenerates only that pick.
+- If a voice clip is longer than its segment, the build fails loudly rather than trimming speech.
+- Pronunciation: a `config/pronunciations.csv` keyed by `gsis_id` for names the voice gets wrong; checked by ear in review.
 
 ## Scope
 One video per round; this phase = Round 1 (16 picks: 30590 has 16 franchises). Round 2+ is the same code with `--round N`.
@@ -45,7 +53,7 @@ A pick with no headshot renders a silhouette card; it is never filled by name se
 
 ## Open items for Turon
 1. What from the inspiration video must be copied (pick-clock countdown, split-screen, music, lower-thirds, sound stings)? A list or screenshots, since I cannot open YouTube.
-2. ~~Time per pick~~ SETTLED: 12 s. Commentary wanted; form (text vs voiceover) still open.
+2. ~~Time per pick~~ SETTLED: 12 s. SETTLED: on-screen text and voiceover. Still open: which TTS voice/service and budget.
 3. ~~Headshot fallback~~ SETTLED: silhouette.
 4. ~~Pool~~ SETTLED: all rookies.
 
