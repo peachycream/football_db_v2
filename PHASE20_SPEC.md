@@ -18,7 +18,11 @@ Status: SPEC ONLY, 2026-12-19. Nothing built. Gate: Turon approves this spec (an
 ## Commentary design (proposed, not built)
 - One script per pick, generated from `mart_draft_pick_card` facts only (counts, draft slot, college line, combine). No claim that is not in a table; a sentence with no backing field is not written. Turon edits the script before audio is made.
 - Budget: about 2.5 words per second (Phase 18e figure), so a 12 s pick holds roughly 25-30 words of voiceover; the on-screen text is a shorter 1-2 line version of the same facts.
-- Voiceover through a text-to-speech service (ElevenLabs is the Phase 18 candidate). Needs a key in `.env` (never committed, rule on secrets), a network call on Windows only, and a **new decision of record on voice and cost**. Audio files are cached by script hash so a re-render never re-bills; a changed script regenerates only that pick.
+- **Voice plan (Turon 2026-12-23): scratch track first, then his own recorded voice. No cloning, no paid service.**
+  1. Scratch: a stock synthetic voice reads the approved scripts, only to lock wording and 12 s timing. Proposed source: the Windows built-in speech engine or a local open-source voice, so no key, no cost, no network. Scratch audio is never published.
+  2. Final: Turon records one clip per pick; files go in `NFL_Elite_Video\draft\voice\<season>_r<round>_p<pick>.wav` with a `voice.csv` manifest (`pick, file, script_hash`). The renderer reads the manifest only.
+  3. A recording whose `script_hash` no longer matches the current script is flagged stale, not used silently.
+  4. Loudness is conformed the same way for every clip (two-pass `loudnorm`), so scratch and final behave identically.
 - If a voice clip is longer than its segment, the build fails loudly rather than trimming speech.
 - Pronunciation: a `config/pronunciations.csv` keyed by `gsis_id` for names the voice gets wrong; checked by ear in review.
 
@@ -53,7 +57,7 @@ A pick with no headshot renders a silhouette card; it is never filled by name se
 
 ## Open items for Turon
 1. What from the inspiration video must be copied (pick-clock countdown, split-screen, music, lower-thirds, sound stings)? A list or screenshots, since I cannot open YouTube.
-2. ~~Time per pick~~ SETTLED: 12 s. SETTLED: on-screen text and voiceover. Still open: which TTS voice/service and budget.
+2. ~~Time per pick~~ SETTLED: 12 s. SETTLED: on-screen text and voiceover, scratch track then Turon's own recording. No TTS service or key needed.
 3. ~~Headshot fallback~~ SETTLED: silhouette.
 4. ~~Pool~~ SETTLED: all rookies.
 
