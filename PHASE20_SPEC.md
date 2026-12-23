@@ -9,6 +9,9 @@ Status: SPEC ONLY, 2026-12-19. Nothing built. Gate: Turon approves this spec (an
 - The draft is August 2027; the 2027 rookies do not exist as NFL players until the April 2027 NFL draft. Build and prove on the **August 2026 draft of 30590**, re-run on the real order in August 2027.
 - The inspiration video (youtu.be/Kv0UV2ZXAdY) could not be opened from the cloud container (host not allowlisted). Its look is **unspecified**: Turon to list what he wants copied (see Open items).
 
+- Time per pick: 12 s default (3 s card, 8 s film, 1 s transition) — Turon 2026-12-23.
+- Headshots: a silhouette placeholder is acceptable until nflverse publishes the rookie's photo; no extra headshot source — Turon 2026-12-23.
+
 ## Scope
 One video per round; this phase = Round 1 (16 picks: 30590 has 16 franchises). Round 2+ is the same code with `--round N`.
 
@@ -40,8 +43,8 @@ A pick with no headshot renders a silhouette card; it is never filled by name se
 
 ## Open items for Turon
 1. What from the inspiration video must be copied (pick-clock countdown, split-screen, music, lower-thirds, sound stings)? A list or screenshots, since I cannot open YouTube.
-2. Time per pick (default 12 s: 3 s card, 8 s film, 1 s transition) and whether commentary text/voiceover is wanted (ElevenLabs stays out of scope unless asked).
-3. Headshot for rookies before nflverse publishes them (usually weeks after the NFL draft): accept silhouette fallback, or add an exact-id source (e.g. ESPN CDN by `espn_id`, **unverified**).
+2. ~~Time per pick~~ SETTLED: 12 s. Still open: commentary text/voiceover (ElevenLabs stays out of scope unless asked).
+3. ~~Headshot fallback~~ SETTLED: silhouette.
 4. Does 30590's rookie draft include devy/college players only, or all rookies? (MFL devy ids 0800–0999 are league-scoped placeholders and never map by name.)
 
 ## Not in scope
