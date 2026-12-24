@@ -13,7 +13,7 @@ Everything below uses the **2026 `core_schedule`** (Turon's decision 2026-11-28;
 | **Wed 2027-01-06 05:00** | weekly job loads week 17 (pbp, lineups, results) and builds `mart_recap_play_points` for it |
 | Wed 2027-01-06, after the job | run `fdb recap`, review, render, hand off |
 
-Five windows, so the storyboard is about 4:57 with the default `--minutes 6` (play time runs 1.25x faster than `--minutes` implies; `--minutes` is the length before that speed-up). Christmas Day games are in week 16 and are not in this video.
+Five windows, so the storyboard is about 4:57 with the default `--minutes 6` (play time runs 1.25x faster than `--minutes` implies; `--minutes` is the length before that speed-up), plus a few seconds per window that needs a hold for a late big play (the last window always holds 5 s). Christmas Day games are in week 16 and are not in this video.
 
 ## A. Wednesday 2026-12-30 (after the 05:00 job)
 1. **Job health.** Open `PIPELINE_STATUS.json` (state `ok`, no failed step) and the tail of `data\logs\weekly.log`. If the machine was off at 05:00 the task catches up when it wakes; run it by hand if it has not: `PY -m fdb weekly`.
@@ -64,15 +64,21 @@ Five windows, so the storyboard is about 4:57 with the default `--minutes 6` (pl
 5. **Review the keyframes** against this list:
    - Five windows (THU NIGHT, SUN EARLY, SUN LATE, SUN NIGHT, MON NIGHT) and a `CHAMPIONSHIP` title (week 17 equals the league's end week).
    - Final card equals MFL's official scores and the right winner.
-   - Colours: the second team switches to its `alt` colour when the primaries are close; logos exist for only 15 teams, the rest show a colour chip with the abbreviation (put the missing PNGs in `C:\Users\k-ble\Desktop\NFL_Elite_Video\logos\<abbr>.png`, lowercase, to fix that).
+   - Colours: the second team switches to its `alt` colour when the primaries are close; only STL has no logo and shows a colour chip with the abbreviation (put a missing PNG in `C:\Users\k-ble\Desktop\NFL_Elite_Video\logos\<abbr>.png`, lowercase, to fix that).
    - Callout density: if a window is too busy, re-run with `--min-callout-pts 5`.
    - `wp_summary.json`: `calibrated` is true, `projection_flags` is short, `unplaced_starters` is empty.
 6. **Render** (about 5 minutes for 4:57):
    ```
    PY -m fdb recap --league 30590 --season 2026 --week 17
    ```
-   Add `--minutes 8` for a longer cut. Check the length with `ffprobe` (about 297 s at the default; the report's `total_s` is the exact length).
-7. **Hand off to CapCut.** From `output\recap\30590_2026_w17\`: `recap_30590_2026_w17.mp4` (1920x1080, 30 fps, H.264), `cues.srt` (import as captions/markers: one cue per callout), `cues.csv` (video time, player, points, running totals, win probability), `narration_draft.md` (template lines at about 2.5 words per second of on-screen hold, a starting point not a script), `keyframes\*.png` (thumbnails), `wp_curve.png`. Leave 5% margins free for overlays (the render keeps them).
+   Add `--minutes 8` for a longer cut. Check the length with `ffprobe` (somewhat over 297 s at the default; the report's `total_s` is the exact length).
+7. **Fact-check, then share.** After the render (and again if MFL posts a score correction, i.e. after a later weekly job, followed by a fresh render):
+   ```
+   PY tools\recap_check.py 2026 17 output\recap\30590_2026_w17
+   ```
+   Exit 0 and no `FAIL` line. It recounts from the raw MFL and nflverse snapshots without the renderer's code.
+8. **The same run from the app.** `/recap/` (`PY -m app`, restart it if it was already running) does steps 4 and 6 with buttons; its output folder is `output\recap\app\30590_2026_w17_<away>_<home>\`, so pass that folder to the check.
+9. **Hand off to CapCut.** From the run's output folder: `recap_30590_2026_w17.mp4` (1920x1080, 30 fps, H.264), `cues.srt` (import as captions/markers: one cue per callout), `cues.csv` (video time, player, points, running totals, win probability), `narration_draft.md` (template lines at about 2.5 words per second of on-screen hold, a starting point not a script), `keyframes\*.png` (thumbnails), `wp_curve.png`. Leave 5% margins free for overlays (the render keeps them).
 
 ## If something is wrong
 | Symptom | Cause | Action |

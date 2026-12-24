@@ -35,6 +35,9 @@ WHITE, GREY, GOLD, RED = (255, 255, 255), (190, 194, 204), (255, 196, 70), (232,
 INTRO, TRANS, CUT, FINAL = 4.0, 1.5, 6.0, 6.0
 PLAY_SPEED = 1.25                                 # race lines / win-prob bar run 25% faster; video = --minutes less the saved time
 HOLD, HOLD_EMPH, EMPH_PP, MERGE_GSR, MAX_CARDS = 2.4, 3.6, 10.0, 90.0, 5   # 25% faster than 3.0 / 4.5
+BIG_PTS = 10.0                                    # a play this big (or a swing / lead change) always gets its card
+FINISH_HOLD = 5.0                                 # the last window holds at least this long, so the finish can be read
+FEED_Y = 222
 CHART = (MX, 215, 1340, H - MY - 40)             # x0, y0, x1, y1
 FEED_X, CARD_W, CARD_H, CARD_GAP = 1384, W - MX - 1384, 110, 12
 
@@ -107,7 +110,19 @@ def play_label(ev):
     if e & {"TK", "AS"}: return "tackle"
     if "TSK" in e: return "sacked"
     if "CC" in e: return "catch"
-    return "/".join(sorted(e))
+    if "TGT" in e: return "target"
+    if "RA" in e: return "carry"
+    if "PC" in e: return "completion"
+    return "scoring play"
+
+
+def merged_label(ev, n):
+    """Several small plays on one card: totals named as totals, never as one play's yardage."""
+    yards = [f"{int(round(ev[c]))} {word} yds" for c, word in (("PY", "pass"), ("RY", "rush"), ("CY", "rec"), ("KY", "kick ret"), ("UY", "punt ret")) if ev.get(c)]
+    words = [word for codes, word in ((("TK", "AS"), "tackles"), (("TKL",), "for loss"), (("SK",), "sacks"), (("QH",), "QB hits"),
+                                      (("PD",), "passes defended"), (("CC",), "catches"), (("RA",), "carries"), (("TGT",), "targets"))
+             if any(c in ev for c in codes)]
+    return f"{n} plays · " + ", ".join((yards or words)[:2] or ["combined"])
 
 
 # ------------------------------------------------------------------------------------------------ data
@@ -122,7 +137,8 @@ def franchise_meta(conn, league, season, fa, fb):
     for f in (fa, fb):
         r = conn.execute("SELECT name, abbrev FROM core_mfl_franchises WHERE league_id = ? AND season = ? AND id = ?", (league, season, f)).fetchone()
         c, alt = colors.get(f, ("#9AA0A6", "#E8E8E8"))
-        out[f] = {"id": f, "name": r["name"], "abbr": r["abbrev"], "color": hexrgb(c), "alt": hexrgb(alt) if alt else None}
+        clean = re.sub(r"<[^>]+>", "", r["name"]).strip()           # MFL names can carry HTML
+        out[f] = {"id": f, "name": clean, "abbr": r["abbrev"], "color": hexrgb(c), "alt": hexrgb(alt) if alt else None}
     a, b = out[fa], out[fb]
     if sum((x - y) ** 2 for x, y in zip(a["color"], b["color"])) ** 0.5 < 90 and b["alt"]:   # primaries too close: second team uses alt
         b["color"] = b["alt"]
@@ -178,7 +194,34 @@ class Story:
         self.states.sort(key=lambda s: s["vt"])
         self.svt = [s["vt"] for s in self.states]
         self.ymax = max(100.0, math.ceil(max(max(s["cum_a"], s["cum_b"]) for s in self.states) / 100.0) * 100.0)
+        for sg in self.win_seg.values():
+            sg["d"] = sg["v1"] - sg["v0"]             # seconds the lines move; a tail added below holds them still
         self._callouts(min_pts)
+        self._add_tails()
+
+    def _add_tails(self):
+        """Lengthen each window so its big cards finish on screen; everything after moves later by the same amount."""
+        last = len(self.wins) - 1
+        tails = []
+        for i in range(last + 1):
+            ends = [c["vt"] + c["hold"] for c in self.callouts if c["big"] and c["win"] == i]
+            need = max(0.0, max(ends, default=0.0) - self.win_seg[i]["v1"])
+            tails.append(max(need, FINISH_HOLD) if i == last else need)
+        old_end = [self.win_seg[i]["v1"] for i in range(last + 1)]
+        for st in self.states:
+            st["vt"] += sum(t for end, t in zip(old_end, tails) if st["vt"] > end + 1e-6)
+        for c in self.callouts:
+            off = sum(tails[:c["win"]])
+            c["vt"] += off
+            c["vt0"] += off
+        off = 0.0
+        for sg in self.segs:
+            sg["v0"] += off
+            if sg["kind"] == "play":
+                off += tails[sg["win"]]
+            sg["v1"] += off
+        self.total += off
+        self.svt = [s["vt"] for s in self.states]
 
     def vt(self, t, row):
         if row["kind"] == "pregame":
@@ -211,7 +254,7 @@ class Story:
 
     def pv(self, v):
         s = self.seg_at(v)
-        return s["p0"] + ((v - s["v0"]) if s["kind"] == "play" else 0.0)
+        return s["p0"] + (min(v - s["v0"], s["d"]) if s["kind"] == "play" else 0.0)
 
     # ---- callouts
     def _callouts(self, min_pts):
@@ -231,7 +274,7 @@ class Story:
                     self._flush(raw, p, min_pts)
                     p = pend.pop(key)
                     p = None
-                if abs(part["pts"]) >= min_pts:
+                if abs(part["pts"]) >= min(min_pts, BIG_PTS):
                     if p:
                         self._flush(raw, p, min_pts)
                         pend.pop(key, None)
@@ -250,13 +293,15 @@ class Story:
         # schedule: >= HOLD each, at most MAX_CARDS on screen; a late start is pushed, a card that would run past its window is dropped
         self.callouts, self.dropped, active = [], 0, []
         for c in raw:
-            seg = self.win_seg[self.win_of(c["vt0"])]
+            c["win"] = self.win_of(c["vt0"])
+            seg = self.win_seg[c["win"]]
+            c["big"] = c["emph"] or c["lead_change"] or abs(c["pts"]) >= BIG_PTS
             hold = HOLD_EMPH if c["emph"] else HOLD
             st = c["vt0"]
             active = [e for e in active if e > st]
-            if len(active) >= MAX_CARDS:
+            if len(active) >= MAX_CARDS and not c["big"]:    # a big card lands on time; the feed pushes the oldest off
                 st = sorted(active)[len(active) - MAX_CARDS]
-            if st + hold > seg["v1"] + 0.5:
+            if not c["big"] and st + hold > seg["v1"] + 0.5:
                 self.dropped += 1
                 continue
             c["vt"], c["hold"] = st, hold
@@ -272,13 +317,13 @@ class Story:
     def _card(self, s, part, pts, label, n):
         m = self.meta[part["f"]]
         swing = s["swing"] * 100.0
-        return {"vt0": s["vt"], "f": part["f"], "abbr": m["abbr"], "name": person(part["name"]), "label": label if n == 1 else f"{n} plays · {label}",
+        return {"vt0": s["vt"], "f": part["f"], "abbr": m["abbr"], "name": person(part["name"]), "label": label,
                 "pts": pts, "swing_pp": swing, "emph": abs(swing) >= EMPH_PP, "lead_change": s.get("lead_change", False),
                 "cum_a": s["cum_a"], "cum_b": s["cum_b"], "wp_a": s["wp_a"], "t": s["t"], "game_id": s["game_id"], "n": n}
 
     def _flush(self, raw, p, min_pts):
         if p["n"] > 1 and abs(p["pts"]) >= min_pts:
-            raw.append(self._card(p["state"], p["part"], p["pts"], play_label(p["events"]), p["n"]))
+            raw.append(self._card(p["state"], p["part"], p["pts"], merged_label(p["events"], p["n"]), p["n"]))
 
 
 # ------------------------------------------------------------------------------------------------ drawing
@@ -334,11 +379,11 @@ class Painter:
             d.text((x0 + 46, y), f"{k}", font=font(FR, 20), fill=GREY, anchor="rm")
         for i, sg in enumerate(s for s in S.segs if s["kind"] == "play"):
             xa = self.px(sg["p0"])
-            xb = self.px(sg["p0"] + (sg["v1"] - sg["v0"]))
+            xb = self.px(sg["p0"] + sg["d"])
             if i:
                 d.line((xa, y0, xa, y1), fill=LINE, width=2)
             d.text(((xa + xb) / 2, y1 + 22), window_label(S.wins[sg["win"]]).split(" · ")[0], font=font(FB, 19), fill=GREY, anchor="mm")
-        d.text((FEED_X, 190), "SCORING PLAYS", font=font(FB, 20), fill=GREY, anchor="ls")
+        d.text((FEED_X, FEED_Y - 14), "SCORING PLAYS", font=font(FB, 20), fill=GREY, anchor="ls")
         return img
 
     def px(self, p):
@@ -373,7 +418,8 @@ class Painter:
             d.polygon([(x, cy + 10), (x + 22, cy + 10), (x + 11, cy - 10)] if up else [(x, cy - 10), (x + 22, cy - 10), (x + 11, cy + 10)], fill=col)
             d.text((x + 28, cy), f"{abs(dl)}", font=font(FH, 28), fill=col, anchor="lm")
         d.text((cx + 70, cy), tb, font=f, fill=WHITE, anchor="lm")
-        d.text((cx, cy), "|", font=font(FR, 40), fill=LINE, anchor="mm")
+        if not dl:                                   # the swing arrow takes the divider's place
+            d.text((cx, cy), "|", font=font(FR, 40), fill=LINE, anchor="mm")
         bw = 560
         bx0, split = cx - bw / 2, cx - bw / 2 + bw * wa
         d.rounded_rectangle((bx0, MY + 90, cx + bw / 2, MY + 106), 8, fill=self.B["color"])
@@ -516,7 +562,7 @@ class Painter:
             fade = ease((c["vt"] + c["hold"] - v) / 0.3)
             if fade < 0.02:
                 continue
-            x, y = FEED_X + 60 * slide, 200 + i * (CARD_H + CARD_GAP)
+            x, y = FEED_X + 60 * slide, FEED_Y + i * (CARD_H + CARD_GAP)
             m = self.S.meta[c["f"]]
             card = Image.new("RGBA", (CARD_W, CARD_H), (0, 0, 0, 0))
             cd = ImageDraw.Draw(card)
