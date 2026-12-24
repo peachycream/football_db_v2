@@ -857,6 +857,10 @@ class DraftResultsLoader(MflLoader):
     mfl_type = "draftResults"
     endpoint = "draftResults"    # the same raw endpoint fdb/parity.py already writes
     SETTLE = timedelta(days=1)   # a commissioner can correct a pick; final only a day after the last one
+    # Named exception (Turon, 2026-12-23): a SKIPPED pick is served with a placeholder `player` and a timestamp,
+    # '0000' ("Timer expired: Pick skipped") or '----' ("Pick skipped by Commissioner"). Stored verbatim, not a
+    # player: the duplicate-player and player-id checks ignore exactly these two values. Readers must do the same.
+    SKIPPED = ("0000", "----")
 
     def fetch(self, partition):
         body, params = super().fetch(partition)
@@ -912,11 +916,12 @@ class DraftResultsLoader(MflLoader):
         if dup:
             fails.append(f"{scope.label}: a slot (round, pick) is held by two franchises: {[tuple(r)[:3] for r in dup[:5]]}")
         twice = conn.execute(f"""SELECT draftUnit, player, COUNT(*) FROM {t} WHERE season = ? AND league_id = ?
-                                 AND player IS NOT NULL GROUP BY draftUnit, player HAVING COUNT(*) > 1""", q).fetchall()
+                                 AND player IS NOT NULL AND player NOT IN (?, ?)
+                                 GROUP BY draftUnit, player HAVING COUNT(*) > 1""", (*q, *self.SKIPPED)).fetchall()
         if twice:
             fails.append(f"{scope.label}: a player drafted twice in one draft: {[tuple(r)[:2] for r in twice[:5]]}")
         bad = conn.execute(f"""SELECT round, pick, player FROM {t} WHERE season = ? AND league_id = ? AND player IS NOT NULL
-                               AND player GLOB '*[^0-9]*'""", q).fetchall()
+                               AND player GLOB '*[^0-9]*' AND player NOT IN (?, ?)""", (*q, *self.SKIPPED)).fetchall()
         if bad:
             fails.append(f"{scope.label}: a drafted 'player' that is not an MFL player id (pick asset?): {[tuple(r) for r in bad[:5]]}")
         nots = conn.execute(f"""SELECT round, pick FROM {t} WHERE season = ? AND league_id = ? AND player IS NOT NULL

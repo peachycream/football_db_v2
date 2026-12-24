@@ -100,6 +100,14 @@ class Load(unittest.TestCase):
             self.assertEqual(res["failures"], [], res)   # the same player in two divisions' drafts is legal
             self.assertEqual(len(env.rows()), 2)
 
+    def test_skipped_picks_load_verbatim_even_when_repeated(self):
+        with Env() as env:
+            obj = payload(({"unit": "LEAGUE"}, [pk("01", "01", "0001", "0000", T0), pk("01", "02", "0002", "0000", T0 + 1),
+                                                pk("01", "03", "0003", "----", T0 + 2), pk("01", "04", "0004", "----", T0 + 3)]))
+            (res,) = env.seed(obj)
+            self.assertEqual(res["failures"], [], res)
+            self.assertEqual([r["player"] for r in env.rows()], ["0000", "0000", "----", "----"])
+
     def test_reloading_from_raw_is_idempotent(self):
         with Env() as env:
             env.seed(full())
