@@ -23,3 +23,5 @@ data/cards/
 data/cache/
 # Weekly flex-position dashboard (rebuildable)
 data/flex_position/
+# Depth chart landscape report output (rebuildable)
+reports/

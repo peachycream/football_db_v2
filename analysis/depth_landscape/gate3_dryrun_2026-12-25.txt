@@ -1,0 +1,123 @@
+
+Full-time QB: Matthew Stafford (LA QB1, OFF) flags=-
+  g1 week 13 LA: 53 / 53 = 100.0%
+  g2 week 14 LA: 59 / 59 = 100.0%
+  g3 week 15 LA: 67 / 67 = 100.0%
+  L3      179 / 179 = 100.0% (played 3)
+  season  957 / 967 = 99.0% (14 games)
+  all     957 / 967 = 99.0% (14 games)
+  trend +0.0 FLAT | L3 vs season +1.0
+
+Committee RB: Kyren Williams (LA RB2, OFF) flags=-
+  g1 week 13 LA: 30 / 53 = 56.6%
+  g2 week 14 LA: 42 / 59 = 71.2%
+  g3 week 15 LA: 28 / 67 = 41.8%
+  L3      100 / 179 = 55.9% (played 3)
+  season  605 / 967 = 62.6% (14 games)
+  all     605 / 967 = 62.6% (14 games)
+  trend -14.8 DOWN | L3 vs season -6.7
+
+WR: Rome Odunze (CHI WR1, OFF) flags=-
+  g1 week 13 CHI: 46 / 64 = 71.9%
+  g2 week 14 CHI: 53 / 60 = 88.3%
+  g3 week 15 CHI: 68 / 71 = 95.8%
+  L3      167 / 195 = 85.6% (played 3)
+  season  860 / 991 = 86.8% (14 games)
+  all     860 / 991 = 86.8% (14 games)
+  trend +23.9 UP | L3 vs season -1.1
+
+TE: Cade Otton (TB TE1, OFF) flags=-
+  g1 week 13 TB: 63 / 69 = 91.3%
+  g2 week 14 TB: 70 / 78 = 89.7%
+  g3 week 15 TB: 67 / 69 = 97.1%
+  L3      200 / 216 = 92.6% (played 3)
+  season  886 / 947 = 93.6% (14 games)
+  all     886 / 947 = 93.6% (14 games)
+  trend +5.8 FLAT | L3 vs season -1.0
+
+Rotational DT: Jalen Carter (PHI DT5, DEF) flags=-
+  g1 week 13 PHI: 49 / 70 = 70.0%
+  g2 week 14 PHI: 32 / 78 = 41.0%
+  g3 week 15 PHI: 34 / 60 = 56.7%
+  L3      115 / 208 = 55.3% (played 3)
+  season  766 / 981 = 78.1% (14 games)
+  all     766 / 981 = 78.1% (14 games)
+  trend -13.3 DOWN | L3 vs season -22.8
+
+Edge rusher: George Karlaftis (KC DE1, DEF) flags=-
+  g1 week 13 KC: 42 / 53 = 79.2%
+  g2 week 14 KC: 65 / 73 = 89.0%
+  g3 week 15 KC: 64 / 76 = 84.2%
+  L3      171 / 202 = 84.7% (played 3)
+  season  764 / 934 = 81.8% (14 games)
+  all     764 / 934 = 81.8% (14 games)
+  trend +5.0 FLAT | L3 vs season +2.9
+
+Every-down LB: Foyesade Oluokun (JAX LB1, DEF) flags=-
+  g1 week 13 JAX: 64 / 64 = 100.0%
+  g2 week 14 JAX: 57 / 57 = 100.0%
+  g3 week 15 JAX: 61 / 61 = 100.0%
+  L3      182 / 182 = 100.0% (played 3)
+  season  810 / 873 = 92.8% (14 games)
+  all     810 / 873 = 92.8% (14 games)
+  trend +0.0 FLAT | L3 vs season +7.2
+
+CB/S: Andrew Mukuba (PHI S1, DEF) flags=-
+  g1 week 13 PHI: 70 / 70 = 100.0%
+  g2 week 14 PHI: 78 / 78 = 100.0%
+  g3 week 15 PHI: 58 / 60 = 96.7%
+  L3      206 / 208 = 99.0% (played 3)
+  season  977 / 981 = 99.6% (14 games)
+  all     977 / 981 = 99.6% (14 games)
+  trend -3.3 FLAT | L3 vs season -0.6
+
+Traded: Christian Barmore (HOU DT1, DEF) flags=multi_team
+  g1 week 13 HOU: DNP / 61 = -
+  g2 week 14 NE: 20 / 68 = 29.4%
+  g3 week 15 HOU: 15 / 69 = 21.7%
+  L3      35 / 198 = 17.7% (played 2)
+  season  325 / 785 = 41.4% (12 games)
+  all     325 / 905 = 35.9% (14 games)
+  trend - N/A | L3 vs season -23.7
+
+Missed a game in the window: Chris Godwin Jr. (TB WR5, OFF) flags=-
+  g1 week 13 TB: 36 / 69 = 52.2%
+  g2 week 14 TB: DNP / 78 = -
+  g3 week 15 TB: 11 / 69 = 15.9%
+  L3      47 / 216 = 21.8% (played 2)
+  season  661 / 869 = 76.1% (13 games)
+  all     661 / 947 = 69.8% (14 games)
+  trend -36.2 DOWN | L3 vs season -54.3
+
+Bye inside the window: Dak Prescott (DAL QB1, OFF) flags=-
+  g1 week 12 DAL: 77 / 77 = 100.0%
+  g2 week 13 DAL: 48 / 56 = 85.7%
+  g3 week 15 DAL: 54 / 54 = 100.0%
+  L3      179 / 187 = 95.7% (played 3)
+  season  951 / 959 = 99.2% (14 games)
+  all     951 / 959 = 99.2% (14 games)
+  trend +0.0 FLAT | L3 vs season -3.4
+
+Two-way (OFF): Travis Hunter (JAX WR5, OFF) flags=-
+  g1 week 13 JAX: 19 / 66 = 28.8%
+  g2 week 14 JAX: 10 / 64 = 15.6%
+  g3 week 15 JAX: 3 / 69 = 4.3%
+  L3      32 / 199 = 16.1% (played 3)
+  season  97 / 834 = 11.6% (13 games)
+  all     97 / 895 = 10.8% (14 games)
+  trend -24.4 DOWN | L3 vs season +4.4
+
+Two-way (DEF): Travis Hunter (JAX CB2, DEF) flags=-
+  g1 week 13 JAX: 64 / 64 = 100.0%
+  g2 week 14 JAX: 57 / 57 = 100.0%
+  g3 week 15 JAX: 59 / 61 = 96.7%
+  L3      180 / 182 = 98.9% (played 3)
+  season  770 / 873 = 88.2% (14 games)
+  all     770 / 873 = 88.2% (14 games)
+  trend -3.3 FLAT | L3 vs season +10.7
+
+rows 1600 | values outside 0-100: 0
+trend labels {'DOWN': 209, 'FLAT': 592, 'N/A': 594, 'UP': 205}
+flags {'-': 1593, 'multi_team': 2, 'no_pfr_id': 5}
+  starter with no side snaps this season: Jack Westover NE FB 00-0039305
+  starter with no side snaps this season: Will Howard PIT QB 00-0040203

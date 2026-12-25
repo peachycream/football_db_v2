@@ -1,0 +1,13 @@
+# Recorded from a live response 2026-12-24 (nflverse release depth_charts/depth_charts_2026.csv.gz). A missing field fails the load.
+dt
+team
+player_name
+espn_id
+gsis_id
+pos_grp_id
+pos_grp
+pos_id
+pos_name
+pos_abb
+pos_slot
+pos_rank

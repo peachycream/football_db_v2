@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Landscape visual examples</title>
+<style>
+:root{--bg:#f4f4f1;--card:#fcfcfb;--ink:#0b0b0b;--dim:#5c5b57;--line:#dddcd6;--up:#2a78d6;--down:#e34948;--warn:#fab219;--bar:#2a78d6;--track:#e8e7e2}
+@media (prefers-color-scheme:dark){:root{--bg:#111110;--card:#1a1a19;--ink:#fff;--dim:#b4b2a9;--line:#333331;--up:#3987e5;--down:#e66767;--bar:#3987e5;--track:#2b2b29}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui,Segoe UI,Roboto,sans-serif}
+main{max-width:980px;margin:auto;padding:12px}h1{font-size:19px;margin:4px 0}h2{font-size:14px;margin:16px 0 6px}
+.dim{color:var(--dim)}nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+button,select{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.field{position:relative;background:#1f5c3a;border-radius:14px;height:430px;margin:8px 0;overflow:hidden;
+ background-image:repeating-linear-gradient(180deg,transparent 0 52px,rgba(255,255,255,.16) 52px 54px)}
+.spot{position:absolute;transform:translate(-50%,-50%);width:76px;text-align:center;color:#fff;font-size:11px}
+.ring{width:46px;height:46px;border-radius:50%;margin:auto;display:grid;place-items:center;padding:4px}
+.ring b{width:38px;height:38px;border-radius:50%;background:#10301f;display:grid;place-items:center;font-size:12px}
+.spot span{display:block;text-shadow:0 1px 2px #000;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.scroll{overflow-x:auto}.heat{border-collapse:separate;border-spacing:2px;width:100%;font-variant-numeric:tabular-nums}
+.heat td,.heat th{font-size:11px;text-align:center;border-radius:4px;padding:5px 2px;min-width:30px}
+.grp{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0}
+.row{display:grid;grid-template-columns:36px minmax(90px,170px) 1fr 44px;gap:8px;align-items:center;margin:4px 0}
+.track{position:relative;height:14px;background:var(--track);border-radius:4px}.fill{height:100%;background:var(--bar);border-radius:0 4px 4px 0}
+.tick{position:absolute;top:-3px;width:2px;height:20px;background:var(--ink)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.move{display:flex;align-items:center;gap:8px;margin-top:8px}.badge{border:2px solid var(--line);border-radius:8px;padding:4px 8px;font-weight:700}
+.big{font-size:26px;font-weight:700}
+.cols{display:flex;align-items:flex-end;gap:2px;height:62px;margin-top:6px}.cols div{width:24px;background:var(--bar);border-radius:4px 4px 0 0;position:relative}
+.cols small{position:absolute;bottom:100%;left:0;right:0;text-align:center;font-size:10px;color:var(--dim)}
+</style></head><body><main>
+<h1>Five visual directions</h1><div class="dim" id="sub"></div>
+<nav id="nav"></nav><div id="out"></div></main>
+<script>
+const D = __DATA__;
+const $ = (t, a = {}, ...kids) => { const e = document.createElement(t);
+  for (const [k, v] of Object.entries(a)) k.startsWith("on") ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.filter(k => k !== null && k !== undefined)); return e; };
+const teams = [...new Set(D.players.map(p => p.team))].sort();
+let team = "CHI", view = 0;
+const n = v => typeof v === "number" ? v : null;
+const pct = v => v === null || v === undefined ? "-" : Math.round(v) + "%";
+const last = p => p.name.replace(/ (Jr\.|Sr\.|II|III|IV)$/, "").split(" ").slice(1).join(" ") || p.name;
+const RAMP = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"];
+const step = v => RAMP[Math.min(6, Math.floor(v / 100 * 7))];
+const teamPick = () => $("select", {"aria-label": "Team", onchange: e => { team = e.target.value; draw(); }},
+  ...teams.map(t => $("option", t === team ? {value: t, selected: ""} : {value: t}, t)));
+const best = (pos, k) => D.players.filter(p => p.team === team && p.pos === pos && !p.injury).sort((a, b) => (b.l3 ?? -1) - (a.l3 ?? -1)).slice(0, k);
+
+function field() {
+  const layout = (title, spec) => {
+    const f = $("div", {class: "field"});
+    for (const [pos, xs, y] of spec) best(pos, xs.length).forEach((p, i) => {
+      const s = $("div", {class: "spot", style: `left:${xs[i]}%;top:${y}%`, title: `${p.name}, ${pos}, last 3 games ${pct(p.l3)}`},
+        $("div", {class: "ring", style: `background:conic-gradient(#fff ${(p.l3 || 0) * 3.6}deg,rgba(255,255,255,.22) 0)`}, $("b", {}, String(Math.round(p.l3 || 0)))),
+        $("span", {}, last(p)), $("span", {style: "opacity:.7"}, pos));
+      f.append(s);
+    });
+    return [$("h2", {}, title), f];
+  };
+  return [teamPick(), $("div", {class: "dim"}, "Healthy players with the most snaps, last 3 games. The ring is the share of team snaps."),
+    ...layout("Offense", [["WR", [10, 90, 28], 22], ["TE", [72], 30], ["QB", [50], 55], ["RB", [40, 62], 80]]),
+    ...layout("Defense", [["S", [32, 68], 13], ["CB", [10, 90, 82], 36], ["LB", [36, 50, 64], 56], ["DE", [20, 80], 82], ["DT", [41, 59], 82]])];
+}
+function heat() {
+  const cols = ["QB", "RB", "WR", "TE", "DE", "DT", "LB", "CB", "S"];
+  const t = $("table", {class: "heat"}, $("tr", {}, $("th", {}, ""), ...cols.map(c => $("th", {}, c))));
+  for (const tm of teams) t.append($("tr", {}, $("th", {}, tm), ...cols.map(c => {
+    const p = D.players.find(x => x.team === tm && x.pos === c && x.slot === 1);
+    if (!p || p.season === null) return $("td", {}, "-");
+    const hurt = D.players.some(x => x.team === tm && x.pos === c && x.injury && (x.season ?? 0) > (p.season ?? 0));
+    return $("td", {style: `background:${step(p.season)};color:${p.season > 42 ? "#fff" : "#0b0b0b"}`, title: `${p.name}: ${pct(p.season)} of snaps when playing`},
+      Math.round(p.season) + (hurt ? " \u271a" : ""));
+  })));
+  return [$("div", {class: "dim"}, "Every starter in the league: season snap share. Darker = more of the job. \u271a = a busier player at that spot is injured."), $("div", {class: "scroll"}, t)];
+}
+function bars() {
+  const out = [teamPick(), $("div", {class: "dim"}, "Bar = last 3 games. Black tick = season. Past the tick means the role is growing.")];
+  for (const pos of ["QB", "RB", "WR", "TE", "DE", "DT", "LB", "CB", "S"]) {
+    const list = D.players.filter(p => p.team === team && p.pos === pos && (p.l3 || 0) > 0).sort((a, b) => b.l3 - a.l3);
+    if (!list.length) continue;
+    out.push($("div", {class: "grp"}, $("h2", {style: "margin:0 0 4px"}, pos), ...list.map(p => $("div", {class: "row"},
+      $("span", {class: "dim"}, pos + p.slot), $("span", {}, p.name + (p.injury ? " \u271a" : "")),
+      $("div", {class: "track", title: `last 3 ${pct(p.l3)}, season ${pct(p.season)}`}, $("div", {class: "fill", style: `width:${p.l3}%`}),
+        p.season === null ? null : $("div", {class: "tick", style: `left:${p.season}%`})), $("b", {}, pct(p.l3))))));
+  }
+  return out;
+}
+function movement() {
+  return [$("div", {class: "dim"}, "Who joined a team in the last 28 days."), $("div", {class: "cards"}, ...D.moves.map(m => $("div", {class: "card"},
+    $("b", {}, m.name), $("div", {class: "dim"}, `${m.pos}, first game week ${m.when}`),
+    $("div", {class: "move"}, $("span", {class: "badge dim"}, m.from), $("span", {class: "big"}, "\u2192"), $("span", {class: "badge"}, m.to)))))];
+}
+function movers() {
+  const pool = D.players.filter(p => n(p.trend) !== null && Math.max(n(p.g[0]) || 0, n(p.g[2]) || 0) >= 20);
+  const card = p => $("div", {class: "card"}, $("div", {class: "big", style: `color:var(--${p.trend > 0 ? "up" : "down"})`},
+      (p.trend > 0 ? "\u25b2 +" : "\u25bc ") + Math.round(p.trend)), $("b", {}, p.name), $("div", {class: "dim"}, `${p.team} ${p.pos}${p.slot}`),
+    $("div", {class: "cols"}, ...p.g.map((v, i) => $("div", {style: `height:${Math.max(2, (n(v) || 0) * .46)}px`, title: `week ${p.weeks[i]}: ${n(v) === null ? v : pct(v)}`},
+      $("small", {}, n(v) === null ? v : String(Math.round(v)))))));
+  return [$("h2", {}, "Biggest gains"), $("div", {class: "cards"}, ...[...pool].sort((a, b) => b.trend - a.trend).slice(0, 12).map(card)),
+    $("h2", {}, "Biggest drops"), $("div", {class: "cards"}, ...[...pool].sort((a, b) => a.trend - b.trend).slice(0, 12).map(card))];
+}
+const VIEWS = [["1. Field view", field], ["2. League heat map", heat], ["3. Rotation bars", bars], ["4. Movement cards", movement], ["5. Trend cards", movers]];
+function draw() {
+  document.getElementById("nav").replaceChildren(...VIEWS.map((v, i) => $("button", {"aria-pressed": i === view, onclick: () => { view = i; draw(); }}, v[0])));
+  document.getElementById("out").replaceChildren(...VIEWS[view][1]());
+}
+document.getElementById("sub").textContent = "Real data as of " + D.as_of + ". Pick the ones you want in the report.";
+draw();
+</script></body></html>

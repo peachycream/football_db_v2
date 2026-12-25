@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Depth chart landscape</title>
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#161a1d;--dim:#667078;--line:#dfe3e0;--accent:#0b6e4f;--up:#0b7a3b;--down:#b42318;--fill:#2a78d6;--track:#e8e7e2}
+@media (prefers-color-scheme:dark){:root{--bg:#101315;--card:#191e21;--ink:#e7eaec;--dim:#98a2aa;--line:#2c3337;--accent:#4cc39a;--up:#54c47c;--down:#ff7a6b;--fill:#3987e5;--track:#2b3135}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
+header,main{max-width:1100px;margin:auto;padding:12px}h1{font-size:20px;margin:0}h2{font-size:16px;margin:0}h3{font-size:13px;margin:14px 0 4px;color:var(--accent)}
+.dim{color:var(--dim)}.bar{position:sticky;top:0;background:var(--bg);display:flex;flex-wrap:wrap;gap:6px;padding:8px 0;z-index:2}
+select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+details{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:6px 0;padding:8px 10px}summary{cursor:pointer;font-weight:600}
+.tabs{display:flex;gap:6px;margin:8px 0}.tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:600}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}th{cursor:pointer;color:var(--dim);font-weight:600;font-size:12px}
+.tag{font-size:10px;border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:4px;color:var(--dim)}
+@media (max-width:600px){main{padding:6px}details{padding:6px}.grid table{font-size:11px}.grid th,.grid td{padding:3px 2px;font-size:11px}
+.grid td:nth-child(2){white-space:normal;min-width:84px}.grid .tag{font-size:9px;margin:0 3px 0 0;display:inline-block}}
+.field{position:relative;background:#1f5c3a;border-radius:12px;height:430px;max-width:760px;margin:6px auto;overflow:hidden;
+ background-image:repeating-linear-gradient(180deg,transparent 0 52px,rgba(255,255,255,.16) 52px 54px)}
+.spot{position:absolute;transform:translate(-50%,-50%);width:min(84px,17%);text-align:center;color:#fff;font-size:11px}
+.ring{width:46px;height:46px;border-radius:50%;margin:auto;display:grid;place-items:center}
+.ring b{width:38px;height:38px;border-radius:50%;background:#10301f;display:grid;place-items:center;font-size:12px}
+.spot span{display:block;text-shadow:0 1px 2px #000;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row{display:grid;grid-template-columns:34px minmax(96px,190px) 1fr 40px;gap:8px;align-items:center;margin:4px 0}
+.row b{text-align:right;font-variant-numeric:tabular-nums}
+.track{position:relative;height:14px;background:var(--track);border-radius:4px}.fill{height:100%;background:var(--fill);border-radius:0 4px 4px 0}
+.tick{position:absolute;top:-3px;width:2px;height:20px;background:var(--ink)}
+.UP{color:var(--up)}.DOWN{color:var(--down)}
+</style></head><body>
+<header><h1>Depth chart landscape</h1><div class="dim" id="asof"></div></header>
+<main><div class="bar" id="bar"></div><div id="out"></div></main>
+<script>
+const D = __DATA__;
+const $ = (t, a = {}, ...kids) => { const e = document.createElement(t);
+  for (const [k, v] of Object.entries(a)) k.startsWith("on") ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.filter(k => k !== null && k !== undefined)); return e; };
+const F = {side: "", pos: "", team: "", status: ""}, open = new Set(), tab = {}, view = {}, sort = {};
+const keep = r => (!F.side || r.side === F.side) && (!F.pos || r.pos === F.pos) && (!F.team || r.team === F.team);
+function table(id, cols, rows) {
+  const s = sort[id];
+  if (s) rows = [...rows].sort((a, b) => { const x = a.v[s[0]], y = b.v[s[0]], nx = typeof x === "number", ny = typeof y === "number";
+    return nx && ny ? s[1] * (x - y) : nx !== ny ? (nx ? -1 : 1) : s[1] * String(x ?? "").localeCompare(String(y ?? "")); });
+  const head = $("tr", {}, ...cols.map((c, i) => $("th", {onclick: () => { sort[id] = [i, s && s[0] === i ? -s[1] : 1]; draw(); }},
+    c + (s && s[0] === i ? (s[1] > 0 ? " \u25b2" : " \u25bc") : ""))));
+  return $("div", {class: "scroll"}, $("table", {}, head, ...rows.map(r => $("tr", {}, ...(r.td || r.v.map(x => $("td", {}, String(x ?? "-"))))))));
+}
+const num = x => typeof x === "number" ? x.toFixed(1) : (x ?? "-");
+function playerRow(p) {
+  const arrow = {UP: "\u2191", DOWN: "\u2193", FLAT: "\u2192"}[p.label] || "-";
+  const name = $("td", {}, p.name, ...p.tags.map(t => $("span", {class: "tag"}, t === "INJ" && p.injury ? p.injury : t)));
+  const v = [D.order.indexOf(p.pos) * 100 + p.slot, p.name, ...p.g, p.l3, p.season, p.trend];
+  return {v, td: [$("td", {}, p.pos + p.slot), name, ...p.g.map(x => $("td", {}, String(num(x)))), $("td", {}, String(num(p.l3))),
+    $("td", {}, String(num(p.season))), $("td", {class: p.label, title: p.trend === null ? "no trend" : p.trend + " points"}, arrow)]};
+}
+// Field view and rotation bars. "last" is the last three games; the ring and the bar are shares of team snaps.
+const RULED_OUT = x => x && x !== "Questionable";
+const pct = v => typeof v === "number" ? Math.round(v) + "%" : "-";
+const surname = p => p.name.replace(/ (Jr\.|Sr\.|II|III|IV|V)$/, "").split(" ").slice(1).join(" ") || p.name;
+const SPOTS = {OFF: [["WR", [10, 90, 27], 14], ["TE", [73], 30], ["QB", [50], 52], ["RB", [39, 61], 79]],
+  DEF: [["S", [32, 68], 13], ["CB", [10, 90, 73], 36], ["LB", [30, 50, 70], 57], ["DE", [19, 81], 82], ["DT", [40, 60], 82]]};
+function field(mine, side) {
+  const f = $("div", {class: "field"});
+  for (const [pos, xs, y] of SPOTS[side]) mine.filter(p => p.pos === pos && !RULED_OUT(p.injury))
+    .sort((a, b) => (b.l3 ?? -1) - (a.l3 ?? -1) || a.slot - b.slot).slice(0, xs.length).forEach((p, i) => f.append(
+      $("div", {class: "spot", style: `left:${xs[i]}%;top:${y}%`,
+          title: `${p.name}, ${pos}${p.slot}, last 3 games ${pct(p.l3)}, season ${pct(p.season)}${p.injury ? ", " + p.injury : ""}`},
+        $("div", {class: "ring", style: `background:conic-gradient(#fff ${(p.l3 || 0) * 3.6}deg,rgba(255,255,255,.22) 0)`},
+          $("b", {}, typeof p.l3 === "number" ? String(Math.round(p.l3)) : "-")),
+        $("span", {}, surname(p) + (p.injury ? " \u271a" : "")), $("span", {style: "opacity:.7"}, pos))));
+  return $("div", {}, $("div", {class: "dim"}, "Most snaps in the last 3 games, leaving out players ruled out or on reserve. The ring is the share of team snaps. \u271a questionable."), f);
+}
+function rotation(mine) {
+  const box = $("div", {}, $("div", {class: "dim"}, "Bar = last 3 games. Tick = season. A bar past the tick means a growing role. \u271a injury listed."));
+  let idle = 0;
+  for (const pos of D.order) {
+    const all = mine.filter(p => p.pos === pos), list = all.filter(p => p.l3 > 0).sort((a, b) => b.l3 - a.l3);
+    idle += all.length - list.length;
+    if (!list.length) continue;
+    box.append($("h3", {}, pos), ...list.map(p => $("div", {class: "row", title: `${p.name}: last 3 games ${pct(p.l3)}, season ${pct(p.season)}${p.injury ? ", " + p.injury : ""}`},
+      $("span", {class: "dim"}, pos + p.slot), $("span", {}, p.name + (p.injury ? " \u271a" : "")),
+      $("div", {class: "track"}, $("div", {class: "fill", style: `width:${p.l3}%`}),
+        typeof p.season === "number" ? $("div", {class: "tick", style: `left:${p.season}%`}) : null),
+      $("b", {}, pct(p.l3)))));
+  }
+  if (idle) box.append($("div", {class: "dim"}, `${idle} more with no snaps in the last 3 games: see Table.`));
+  return box;
+}
+function grid() {
+  const box = $("div", {class: "grid"});
+  const rows = D.players.filter(p => keep(p) && (!F.status || p.tags.includes(F.status)));
+  for (const conf of ["NFC", "AFC"]) {
+    const teams = [...new Set(rows.filter(p => p.conf === conf).map(p => p.team))].sort();
+    if (!teams.length) continue;
+    box.append($("h3", {}, conf));
+    for (const t of teams) {
+      const d = $("details", {}, $("summary", {}, t));
+      d.open = open.has(t);
+      const fill = () => {
+        while (d.children.length > 1) d.lastChild.remove();
+        const sides = ["OFF", "DEF"].filter(s => rows.some(p => p.team === t && p.side === s));
+        const side = sides.includes(tab[t]) ? tab[t] : sides[0];
+        const mine = rows.filter(p => p.team === t && p.side === side);
+        const wk = i => { const w = mine.map(p => p.weeks[i]).find(x => x); return w ? "Wk " + w : "-"; };
+        const show = view[t] || "Field";
+        const buttons = (names, on, set) => names.map(([k, label]) => $("button", {"aria-pressed": k === on, onclick: () => { set(k); fill(); }}, label));
+        d.append($("div", {class: "tabs"}, ...buttons(sides.map(x => [x, x === "OFF" ? "Offense" : "IDP"]), side, k => { tab[t] = k; })),
+          $("div", {class: "tabs"}, ...buttons(["Field", "Rotation", "Table"].map(x => [x, x]), show, k => { view[t] = k; })),
+          show === "Field" ? field(mine, side) : show === "Rotation" ? rotation(mine)
+            : table("t" + t + side, ["Slot", "Player", wk(0), wk(1), wk(2), "L3", "Szn", "+/-"], mine.map(playerRow)));
+      };
+      d.ontoggle = () => { d.open ? open.add(t) : open.delete(t); };
+      fill(); box.append(d);
+    }
+  }
+  return box;
+}
+function section(s) {
+  const rows = s.rows.filter(r => (r.pos === "" && !F.side && !F.pos && !F.team && !F.status) ||
+    (r.pos !== "" && keep(r) && (!F.status || r.status === F.status)));
+  const d = $("details", {}, $("summary", {}, `${s.title} (${rows.length})`));
+  d.open = open.has(s.id);
+  d.ontoggle = () => { d.open ? open.add(s.id) : open.delete(s.id); };
+  if (s.note) d.append($("div", {class: "dim"}, s.note));
+  const groups = new Map();
+  for (const r of rows) { const g = s.id === "notes" ? "" : (r.group || r.pos); if (!groups.has(g)) groups.set(g, []); groups.get(g).push({v: r.cells}); }
+  for (const [g, list] of groups) { if (g) d.append($("h3", {}, g)); d.append(table(s.id + g, s.cols, list)); }
+  return d;
+}
+function draw() { document.getElementById("out").replaceChildren($("h3", {}, "Teams"), grid(), $("h3", {}, "Breakouts"), ...D.sections.map(section)); }
+function pick(key, label, values) {
+  return $("select", {"aria-label": label, onchange: e => { F[key] = e.target.value; draw(); }}, $("option", {value: ""}, label),
+    ...values.map(v => $("option", {value: v}, v)));
+}
+document.getElementById("asof").textContent = "Depth chart as of " + D.as_of + ". Snap numbers are regular season, percent of team snaps.";
+document.getElementById("bar").append(pick("side", "All sides", ["OFF", "DEF"]), pick("pos", "All positions", D.order),
+  pick("team", "All teams", [...new Set(D.players.map(p => p.team))].sort()),
+  pick("status", "All statuses", ["NEW", "ROOKIE", "UFA", "INJ", "PS", "FA", "NEED", "RISK"]));
+draw();
+</script></body></html>

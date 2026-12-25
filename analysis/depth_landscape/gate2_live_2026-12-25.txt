@@ -1,0 +1,137 @@
+as of 2026-12-25T07:01:16Z | teams 32
+
+pos | teams | players | injured | teams under the minimum
+QB 32 98 20 9 ['BUF', 'CIN', 'DAL', 'DET', 'GB', 'JAX', 'LV', 'NYJ', '...']
+RB 32 136 41 0 []
+FB 13 16 5 0 []
+WR 32 218 61 3 ['ATL', 'CHI', 'DEN']
+TE 32 152 40 0 []
+DE 32 189 65 2 ['LA', 'LAC']
+DT 32 209 46 0 []
+LB 32 208 56 8 ['BAL', 'BUF', 'DAL', 'KC', 'LV', 'NO', 'PIT', 'TB']
+CB 32 207 54 1 ['HOU']
+S 32 167 30 0 []
+
+status rows by position (FA = free agents)
+pos    NEW ROOKIE    UFA    INJ     PS     FA   NEED   RISK
+QB       4     19     41     20      1     35     11      2
+RB       4     34     52     41      3     87      0      0
+FB       0      3      7      5      0      0      0      0
+WR       5     76     83     61      2    187      0      0
+TE       2     38     65     40      0     71      0      0
+DE       3     39     75     65      2     76      0      0
+DT       4     51     76     46      3    117      0      0
+LB       4     63     84     56      3    127      0      0
+CB       4     60     75     54      2    146      0      0
+S        2     39     74     30      2     79      0      0
+all     32    422    632    418     18    925     11      2
+UFA flagged unreliable (extension): 71
+
+edge disagreements (depth chart -> MFL): 100
+  ARI Baron Browning: LB -> DE
+  ARI Eku Leota: DE -> LB
+  ARI Riley Wilson III: DE -> LB
+  ARI Zaven Collins: LB -> DE
+  ATL Cameron Thomas: LB -> DE
+  ATL DeAngelo Malone: LB -> DE
+  ATL Jalon Walker: LB -> DE
+  ATL James Pearce Jr.: LB -> DE
+  ATL Samson Ebukam: LB -> DE
+  ATL Za'Darius Smith: LB -> DE
+  BAL Adisa Isaac: LB -> DE
+  BAL Ethan Burke: LB -> DE
+  BAL Mike Green: LB -> DE
+  BAL Tavius Robinson: LB -> DE
+  BAL Trey Hendrickson: LB -> DE
+  BAL Zion Young: LB -> DE
+  BUF Bradley Chubb: LB -> DE
+  BUF Greg Rousseau: LB -> DE
+  BUF Javon Solomon: LB -> DE
+  BUF Michael Danna: LB -> DE
+  BUF Michael Hoecht: LB -> DE
+  BUF TJ Parker: LB -> DE
+  CAR Jaelan Phillips: LB -> DE
+  CAR Nic Scourton: LB -> DE
+  CAR Patrick Jones II: LB -> DE
+  CAR Princely Umanmielen: LB -> DE
+  CAR Trevis Gipson: LB -> DE
+  DAL Donovan Ezeiruaku: LB -> DE
+  DAL James Houston: LB -> DE
+  DAL Malachi Lawrence: LB -> DE
+  DAL Marist Liufau: LB -> DE
+  DAL Rashan Gary: LB -> DE
+  DEN Dondrea Tillman: LB -> DE
+  DEN Jonah Elliss: LB -> DE
+  DEN Jonathon Cooper: LB -> DE
+  DEN Nik Bonitto: LB -> DE
+  DEN Que Robinson: LB -> DE
+  GB  Barryn Sorrell: LB -> DE
+  GB  Brenton Cox Jr.: LB -> DE
+  GB  Collin Oliver: LB -> DE
+  GB  Dani Dennis-Sutton: LB -> DE
+  GB  Lukas Van Ness: LB -> DE
+  GB  Micah Parsons: LB -> DE
+  JAX Dennis Gardeck: LB -> DE
+  JAX Jalen McLeod: LB -> DE
+  LA  Byron Young: LB -> DE
+  LA  Josaiah Stewart: LB -> DE
+  LA  Myles Garrett: LB -> DE
+  LAC Akheem Mesidor: LB -> DE
+  LAC Khalil Mack: LB -> DE
+  LAC Tuli Tuipulotu: LB -> DE
+  LV  Brennan Jackson: LB -> DE
+  LV  Keyron Crawford: LB -> DE
+  LV  Kwity Paye: LB -> DE
+  LV  Malcolm Koonce: LB -> DE
+  LV  Maxx Crosby: LB -> DE
+  LV  Patrick Johnson: LB -> DE
+  MIN Andrew Van Ginkel: LB -> DE
+  MIN Bo Richter: LB -> DE
+  MIN Dallas Turner: LB -> DE
+  MIN Kyle Van Noy: LB -> DE
+  NE  Dre'Mont Jones: LB -> DE
+  NE  Gabe Jacas: LB -> DE
+  NE  Harold Landry III: LB -> DE
+  NE  Quintayvious Hutchins: LB -> DE
+  NO  Anfernee Jennings: LB -> DE
+  NO  Carl Granderson: LB -> DE
+  NO  Chase Young: LB -> DE
+  NO  Chris Rumph II: LB -> DE
+  NO  Myles Cole: LB -> DE
+  NYG Abdul Carter: LB -> DE
+  NYG Brian Burns: LB -> DE
+  NYG Dawuane Smoot: LB -> DE
+  NYG Kayvon Thibodeaux: LB -> DE
+  NYG Von Miller: LB -> DE
+  PHI A.J. Epenesa: LB -> DE
+  PHI Arnold Ebiketie: LB -> DE
+  PHI Jalyx Hunt: LB -> DE
+  PHI Jonathan Greenard: LB -> DE
+  PHI Keyshawn James-Newby: LB -> DE
+  PHI Nolan Smith: LB -> DE
+  PIT Alex Highsmith: LB -> DE
+  PIT Jack Sawyer: LB -> DE
+  PIT Nick Herbig: LB -> DE
+  PIT T.J. Watt: LB -> DE
+  SEA Dante Fowler Jr.: LB -> DE
+  SEA DeMarcus Lawrence: LB -> DE
+  SEA Derick Hall: LB -> DE
+  SEA Uchenna Nwosu: LB -> DE
+  TB  Al-Quadin Muhammad: LB -> DE
+  TB  Anthony Nelson: LB -> DE
+  TB  David Walker: LB -> DE
+  TB  Jack Pyburn: LB -> DE
+  TB  Rueben Bain Jr.: LB -> DE
+  TB  Yaya Diaby: LB -> DE
+  WAS Dorance Armstrong: LB -> DE
+  WAS Javontae Jean-Baptiste: LB -> DE
+  WAS Joshua Josephs: LB -> DE
+  WAS K'Lavon Chaisson: LB -> DE
+  WAS Odafe Oweh: LB -> DE
+all defensive source -> MFL differences: [('LB', 'DE', 98), ('DE', 'DT', 81), ('CB', 'S', 13), ('S', 'CB', 3), ('DE', 'LB', 2), ('DT', 'DE', 2), ('S', 'LB', 2), ('CB', 'WR', 1), ('LB', 'DT', 1), ('LB', 'S', 1)]
+defenders with no MFL position: 37
+
+offensive linemen in the depth mart (by nflverse player position): 0 []
+team/position with no healthy player: []
+players on two teams: 0 | FA also on a chart: 0
+two-way players: [('Travis Hunter', 'JAX', 'WR,CB')]

@@ -773,3 +773,45 @@ owner = "mfl.draft_results"
 source = "MFL export TYPE=draftResults, draftUnit[].draftPick[] verbatim; raw endpoint shared with fdb/parity.py"
 grain = "league"
 weekly = true
+
+# Depth chart landscape, Phase 1 (fdb/landscape_seed.py): hand-approved transcription of the two Dynasty Landscape images.
+[[table]]
+name = "core_landscape_image_seed"
+owner = "landscape.seed"
+kind = "builder"
+note = "config/landscape_seed.csv verbatim; historical baseline (QB, RB only), never the current depth chart"
+
+# Depth chart landscape, Phase 2 (fdb/loaders/nflverse_landscape.py, fdb/landscape_live.py).
+[[table]]
+name = "core_nflverse_depth_charts"
+owner = "nflverse.depth_charts"
+source = "nflverse release depth_charts/depth_charts_<season>.csv.gz (latest snapshot per team)"
+grain = "season"
+seasons = "2026-"
+weekly = true
+
+[[table]]
+name = "core_nflverse_contracts"
+owner = "nflverse.contracts"
+source = "nflverse release contracts/historical_contracts.csv.gz (OverTheCap)"
+grain = "snapshot"
+weekly = true
+
+[[table]]
+name = "mart_landscape_depth"
+owner = "landscape.live"
+kind = "builder"
+note = "live depth slots per team and position; defense grouped by MFL position"
+
+[[table]]
+name = "mart_landscape_status"
+owner = "landscape.live"
+kind = "builder"
+note = "NEW, ROOKIE, UFA, INJ, PS, FA, and the image seed's NEED/RISK"
+
+# Depth chart landscape, Phase 3 (fdb/landscape_snaps.py). Percentages are in the view mart_landscape_snaps.
+[[table]]
+name = "mart_landscape_snap_counts"
+owner = "landscape.snaps"
+kind = "builder"
+note = "snap counts per depth chart row: last 3 team games and season"

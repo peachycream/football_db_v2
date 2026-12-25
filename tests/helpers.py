@@ -3,7 +3,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from fdb import config, db, http
+from fdb import config, db, http, landscape_seed
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -16,6 +16,8 @@ class TempEnv:
         config.RAW_DIR = self.dir / "raw"
         config.APP_STATE_DIR = self.dir / "app_state"
         config.STATUS_PATH = self.dir / "PIPELINE_STATUS.json"
+        self.saved_seed_path = landscape_seed.SEED_PATH          # the real approved seed names real players
+        landscape_seed.SEED_PATH = self.dir / "landscape_seed.csv"
         self.net = http.NETWORK_ENABLED
         return self
 
@@ -28,6 +30,7 @@ class TempEnv:
         for k, v in self.saved.items():
             setattr(config, k, v)
         http.NETWORK_ENABLED = self.net
+        landscape_seed.SEED_PATH = self.saved_seed_path
         shutil.rmtree(self.dir, ignore_errors=True)
 
 

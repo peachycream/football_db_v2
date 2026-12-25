@@ -1241,3 +1241,56 @@ Built: `mfl.draft_results` -> `core_mfl_draft_results` (`fdb/loaders/mfl.py` `Dr
 - `tools/recap_check.py <season> <week> <run dir>`: independent recount from raw MFL (weeklyResults, rules, players) and raw nflverse pbp; `player_ids` read-only is the only DB use. Week 11: numbers were all right (56/56 player totals), but 3 plays of 10+ points had no card, including the winner.
 - Renderer: cards for big plays (10+ pts, 10+ WP swing, lead change) are never dropped; a window holds as long as its big cards need and the last one at least 5 s, so videos run longer than `total` from `--minutes`. Small cards are still dropped when the feed is full. Merged cards read as totals; no stat codes; HTML stripped from franchise names (BAL); feed header moved below the score bar.
 - Not addressed: card text is unreadable on a portrait phone; ~15 s with nothing scoring in the Week 11 Monday window; no audio; close team colours (check once finalists are known).
+
+## Depth chart landscape, Phase 0 probe (2026-12-24, Windows) - GATE: Turon
+Runbook: `Downloads\DEPTH_CHART_LANDSCAPE_BUILD.md`. Read-only; probe: `analysis/depth_landscape/diag_landscape_probe_v1.py`. No DB write.
+- In v2 and current: rosters_weekly and injuries (REG 16), snap counts and player stats (REG 15, last completed), MFL positions, `player_ids` (pfr, espn, otc).
+- Not in v2: depth charts (nflreadpy, dt 2026-12-24T17:01Z, 32 teams) and contracts (nflreadpy `load_contracts`, 2,582 active rows).
+- Snap pct is 0-1. 38 of 448 defensive team-games (1 offensive) have no player at 100%: derive team snaps as round(snaps/pct) from the top player (verify at Gate 3).
+- Contract expiry is ambiguous for extensions: `year_signed+years-1` can understate, `season_history` includes void years.
+- Open before Phase 1: the runbook's name-only seed resolver (CLAUDE.md rule 1), stored percentages (rule 4), standalone `landscape_*` tables vs registry loaders and marts.
+
+## Depth chart landscape, Phase 1 (2026-12-24, Windows) - GATE: Turon approves the proposed ids, then apply
+Built: `schema/065_landscape_seed.sql` (`core_landscape_image_seed`, `mart_landscape_seed`), builder `landscape.seed` (`fdb/landscape_seed.py`, registry + `fdb weekly`), `tests/test_landscape_seed.py` (5), `analysis/depth_landscape/propose_seed_ids_v1.py`. Suite 684 OK.
+- Follows the repo rules instead of the runbook's `landscape_*` scripts: the live depth, statuses and snaps come later as loaders and read-time marts.
+- `config/landscape_seed.proposed.csv`: 180 rows (95 RB, 78 QB, 7 FA), each with one proposed gsis_id. The builder reads only `config/landscape_seed.csv`; renaming the file is the approval.
+- Dry run on a copy: 180 rows, 0 without an id, identical hash twice. Backup `database/pre_landscape065_20261224_2251.db`. **065 is not applied to the live DB**; the next `fdb weekly` applies it (the table stays empty until the file is renamed).
+- 2026-12-24: Turon approved the ids. `config/landscape_seed.csv` loaded into the live DB (065 applied; 180 rows, 0 without an id, same hash twice). Phase 1 gate passed. NEXT: Phase 2, live depth charts (new loader) and statuses.
+
+## Depth chart landscape, Phase 2 (2026-12-24, Windows) - GATE 2: Turon approves, then apply
+Built: loaders `nflverse.depth_charts` -> `core_nflverse_depth_charts` (latest `dt` per team) and `nflverse.contracts` -> `core_nflverse_contracts` (full history), `fdb/loaders/nflverse_landscape.py`; builder `landscape.live` (`fdb/landscape_live.py`) -> `mart_landscape_depth`, `mart_landscape_status`; `schema/066_landscape_live.sql`; both loaders weekly through the registry. `tests/test_landscape_live.py` (4). `tests/helpers.py` now points the seed path at the temp dir (the approved Phase 1 seed broke two fixture-rebuild tests).
+- Dry run on a copy of the live DB: depth 2,456 rows and contracts 54,325 rows, both IDEMPOTENT; 1,590 depth rows and 2,441 status rows, same hash twice. Numbers: `analysis/depth_landscape/gate2_report_v1.py`.
+- Backup `database/pre_landscape066_20261224_2320.db` (quick_check ok). **066 is not applied to the live DB.** `fdb weekly` will apply it and load these tables on its next run.
+- Defense is grouped by MFL position: 98 depth-chart LB are DE, 2 DE are LB, 79 DE are DT.
+- Choices: "new" = first game date of the unbroken run of weekly roster rows, within 28 days of the chart's `dt`; PS is labelled only for charted players; UFA signed over an unexpired deal is flagged UNRELIABLE (70); 27 active contracts end before 2026 and get no status.
+- Gaps: none of the 5 chart rows without `gsis_id` resolve by `espn_id` (4 kept as `espn:<id>`, 1 has no name and is dropped); 36 defenders have no MFL position; 278 free players have no mappable position (OL, K, coarse DB/DL) and are not listed.
+NEXT: apply after Gate 2 (`fdb update nflverse.depth_charts --apply`, `fdb update nflverse.contracts --apply`, then the `landscape.live` builder), then Phase 3, snap trends.
+- 2026-12-25: Turon approved Gate 2; Phase 2 loaded into the live DB (a scheduled run had already applied 066, tables empty). Depth 2,461 rows, contracts 54,330, both IDEMPOTENT; 1,600 depth and 2,460 status rows (chart as of 2026-12-25T07:01Z); quick_check ok, no FK violations. Backup `database/pre_landscape066_apply_20261225.db`; report `analysis/depth_landscape/gate2_live_2026-12-25.txt`. Code still uncommitted. NEXT: Phase 3, snap trends.
+
+## Depth chart landscape, Phase 3 (2026-12-25, Windows) - GATE 3: Turon approves, then apply
+Built: builder `landscape.snaps` (`fdb/landscape_snaps.py`) -> `mart_landscape_snap_counts`, view `mart_landscape_snaps` (percentages 0-100), `schema/067_landscape_snaps.sql`, `tests/test_landscape_snaps.py` (6). Counts are stored and rates computed at read time (rule 4), so the runbook's stored 0-100 columns live in the view.
+- Team snaps: a player at 100% gives the total; else the integer that reproduces every pct (39 of 896 team-game sides; none ambiguous). One bad source row: BAL week 8, Fagnano 3 snaps listed as 40% of 51.
+- Dry run on a copy of the live DB: 1,600 rows, same hash twice, nothing outside 0-100, 2 `multi_team`, 5 `no_pfr_id` (percentages NULL). Report `analysis/depth_landscape/gate3_dryrun_2026-12-25.txt`.
+- Choices: "his team" for season_all comes from the game he has a snap row in, else that week's roster row (practice squad weeks count as missed games).
+- **067 is not applied to the live DB.** The next `fdb weekly` (Dec 30) applies it and builds the table, approved or not.
+NEXT: apply after Gate 3 (run the `landscape.snaps` builder), then Phase 4, report.
+- 2026-12-25: Turon approved Gate 3; Phase 3 loaded into the live DB (067 applied; 1,600 snap rows, same hash twice as the dry run, quick_check ok, no FK violations). Backup `database/pre_landscape067_apply_20261225.db`; report `analysis/depth_landscape/gate3_live_2026-12-25.txt`. Code still uncommitted. NEXT: Phase 4, report.
+
+## Depth chart landscape, Phase 4 (2026-12-25, Windows) - GATE 4: Turon
+Built: `fdb/landscape_report.py` + `fdb/landscape_report.html` (`python -m fdb.landscape_report [--positions ...]`), `tests/test_landscape_report.py`; output `reports/landscape/<chart date>/` (gitignored): `landscape.html`, `depth_chart.csv` 1,600, `statuses.csv` 2,460, `snap_trends.csv` 1,600, `unmatched.csv` 6. All 32 teams render (checked at phone width). Suite 695 OK.
+- `landscape.live` now writes the previous team into the NEW status detail. **The live mart does not have it yet**: today's report was generated from a copy with that builder re-run. The next `fdb weekly` (Dec 30) rebuilds it in the live DB.
+- The report reads `mart_landscape_*`, `teams`, load dates, and `landscape_live.compute` (read-only) for the data notes.
+NEXT: Phase 5, refresh command.
+
+## Depth chart landscape, Phase 5 (2026-12-25, Windows) - refresh command
+Built: `fdb/landscape_refresh.py` (`python -m fdb.landscape_refresh [--apply]`: depth charts, contracts, seed, live, snaps, report), `ops/landscape.bat`, `tests/test_landscape_refresh.py` (3). Dry run works on a throwaway copy of the DB; `--apply` backs up to `database/pre_landscape_refresh_<ts>.db` (keeps its own newest 2, about 2.3 GB each) then writes. Applied twice on a copy: identical counts. Suite 698 OK.
+- Named as a module under `fdb/`, not the runbook's `run_landscape.py`.
+- Not run with `--apply` on the live DB. The scheduled task is NOT registered.
+- All five phases built. Code still uncommitted.
+
+## Depth chart landscape, after Phase 5 (2026-12-25) - changes since last update, off season, visual samples
+- Report section is now "Changes since last update": all positions, compared with the previous dated folder in `reports/landscape/` (team, slot, status, signed/cut). Today's is the first, so it is empty. That folder is the history: do not delete it.
+- Off season: `fdb.landscape_refresh` loads the newest published depth chart (next league year from March, else last), always refetched; MFL positions fall back to the latest loaded season; row check widened to 200 per team. The 2026 file's first snapshot is 2026-03-22. Untested against a real 2027 file. Limit: `fdb rebuild` skips a 2027 chart until 2027 is in the schedule; the next refresh restores it.
+- Visual samples: `analysis/depth_landscape/mockups_v1.py` -> `reports/landscape/mockups/landscape_mockups.html` (field view, heat map, rotation bars, movement cards, trend cards). Waiting on Turon's pick.
+- Scheduled task "FootballDB v2 Landscape" registered 2026-12-25 at Turon's request: Wednesdays 07:00, runs ops/landscape.bat; first run Dec 30.
+- Picked from the visual examples: field view and rotation bars are now in the report template, per team (Field default, Rotation, Table). Field leaves out players ruled out or on reserve; Questionable stays, marked. Today's HTML was re-rendered from its own data.
