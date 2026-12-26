@@ -41,8 +41,8 @@ def later_write(obj):
 
 
 class Env(FantasyEnv):
-    def seed(self, obj, final=False):
-        write_raw("mfl", "league", f"2026/{L}", mfl_league())
+    def seed(self, obj, final=False, rpp="1"):
+        write_raw("mfl", "league", f"2026/{L}", mfl_league(rpp=rpp))
         for lid in ("mfl.league", "mfl.divisions", "mfl.conferences", "mfl.franchises"):
             self.load_all(lid)
         write_raw("mfl", "draftResults", f"2026/{L}", obj, final)
@@ -108,6 +108,20 @@ class Load(unittest.TestCase):
             self.assertEqual(res["failures"], [], res)
             self.assertEqual([r["player"] for r in env.rows()], ["0000", "0000", "----", "----"])
 
+    def test_a_two_copy_league_allows_one_player_on_two_franchises(self):
+        with Env() as env:
+            obj = payload(({"unit": "LEAGUE"}, [pk("01", "01", "0001", "13589", T0), pk("01", "02", "0002", "13589", T0 + 1)]))
+            (res,) = env.seed(obj, rpp="2")
+            self.assertEqual(res["failures"], [], res)
+            self.assertEqual(len(env.rows()), 2)
+
+    def test_devy_placeholder_ids_may_repeat(self):
+        with Env() as env:
+            obj = payload(({"unit": "LEAGUE"}, [pk("01", "01", "0001", "0800", T0), pk("01", "02", "0002", "0800", T0 + 1),
+                                                pk("01", "03", "0003", "0999", T0 + 2), pk("01", "04", "0004", "0999", T0 + 3)]))
+            (res,) = env.seed(obj)
+            self.assertEqual(res["failures"], [], res)
+
     def test_reloading_from_raw_is_idempotent(self):
         with Env() as env:
             env.seed(full())
@@ -121,9 +135,9 @@ class Load(unittest.TestCase):
 
 
 class Refusals(unittest.TestCase):
-    def _fails(self, obj):
+    def _fails(self, obj, rpp="1"):
         with Env() as env:
-            (res,) = env.seed(obj)
+            (res,) = env.seed(obj, rpp=rpp)
             self.assertEqual(env.rows(), [], "a failed load must write nothing")
             return " | ".join(res["failures"])
 
@@ -138,6 +152,19 @@ class Refusals(unittest.TestCase):
     def test_a_player_drafted_twice_in_one_draft(self):
         self.assertIn("drafted twice",
                       self._fails(payload(({"unit": "LEAGUE"}, [pk("01", "01", "0001", "13589", T0), pk("01", "02", "0002", "13589", T0 + 1)]))))
+
+    def test_more_copies_than_the_league_allows(self):
+        self.assertIn("drafted twice", self._fails(payload(({"unit": "LEAGUE"}, [
+            pk("01", "01", "0001", "13589", T0), pk("01", "02", "0002", "13589", T0 + 1),
+            pk("01", "03", "0003", "13589", T0 + 2)])), rpp="2"))
+
+    def test_one_franchise_cannot_draft_both_copies(self):
+        self.assertIn("twice by one franchise", self._fails(payload(({"unit": "LEAGUE"}, [
+            pk("01", "01", "0001", "13589", T0), pk("01", "02", "0001", "13589", T0 + 1)])), rpp="2"))
+
+    def test_an_id_just_outside_the_devy_range_still_cannot_repeat(self):
+        self.assertIn("drafted twice", self._fails(payload(({"unit": "LEAGUE"}, [
+            pk("01", "01", "0001", "1000", T0), pk("01", "02", "0002", "1000", T0 + 1)]))))
 
     def test_a_pick_asset_is_not_a_player(self):
         self.assertIn("not an MFL player id",

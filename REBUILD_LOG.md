@@ -1294,3 +1294,7 @@ Built: `fdb/landscape_refresh.py` (`python -m fdb.landscape_refresh [--apply]`: 
 - Visual samples: `analysis/depth_landscape/mockups_v1.py` -> `reports/landscape/mockups/landscape_mockups.html` (field view, heat map, rotation bars, movement cards, trend cards). Waiting on Turon's pick.
 - Scheduled task "FootballDB v2 Landscape" registered 2026-12-25 at Turon's request: Wednesdays 07:00, runs ops/landscape.bat; first run Dec 30.
 - Picked from the visual examples: field view and rotation bars are now in the report template, per team (Field default, Rotation, Table). Field leaves out players ruled out or on reserve; Questionable stays, marked. Today's HTML was re-rendered from its own data.
+
+## Phase 20a follow-up - draft duplicate check (2026-12-23 decision, committed 2026-12-26)
+- `mfl.draft_results`: within one draft unit a player may appear up to the league's `rostersPerPlayer` times (55757 = 2), never twice for one franchise; devy placeholder ids 0800-0999 are exempt (Turon's named exception). Tests in `tests/test_draft_results.py`; suite 700 OK.
+- Live table holds 2025 and 2026 rows for all six leagues. Open: the Round 1 comparison with MFL's draft page is not recorded here.

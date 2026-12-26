@@ -861,6 +861,10 @@ class DraftResultsLoader(MflLoader):
     # '0000' ("Timer expired: Pick skipped") or '----' ("Pick skipped by Commissioner"). Stored verbatim, not a
     # player: the duplicate-player and player-id checks ignore exactly these two values. Readers must do the same.
     SKIPPED = ("0000", "----")
+    # Named exception (Turon, 2026-12-23): within one draft unit a player may be drafted up to the league's
+    # rostersPerPlayer times (55757 = 2), never twice by one franchise; devy placeholder ids 0800-0999 are not
+    # players and are left out of the duplicate check.
+    DEVY = (800, 999)
 
     def fetch(self, partition):
         body, params = super().fetch(partition)
@@ -915,11 +919,16 @@ class DraftResultsLoader(MflLoader):
                                GROUP BY draftUnit, round, pick HAVING COUNT(*) > 1""", q).fetchall()
         if dup:
             fails.append(f"{scope.label}: a slot (round, pick) is held by two franchises: {[tuple(r)[:3] for r in dup[:5]]}")
-        twice = conn.execute(f"""SELECT draftUnit, player, COUNT(*) FROM {t} WHERE season = ? AND league_id = ?
-                                 AND player IS NOT NULL AND player NOT IN (?, ?)
-                                 GROUP BY draftUnit, player HAVING COUNT(*) > 1""", (*q, *self.SKIPPED)).fetchall()
-        if twice:
-            fails.append(f"{scope.label}: a player drafted twice in one draft: {[tuple(r)[:2] for r in twice[:5]]}")
+        lg = conn.execute("SELECT rostersPerPlayer FROM core_mfl_league WHERE season = ? AND league_id = ?", q).fetchone()
+        copies = (lg and lg[0]) or 1
+        over = conn.execute(f"""SELECT draftUnit, player, COUNT(*) FROM {t} WHERE season = ? AND league_id = ?
+                                AND player IS NOT NULL AND player NOT IN (?, ?)
+                                AND CAST(player AS INTEGER) NOT BETWEEN ? AND ?
+                                GROUP BY draftUnit, player HAVING COUNT(*) > ? OR COUNT(*) > COUNT(DISTINCT franchise)""",
+                            (*q, *self.SKIPPED, *self.DEVY, copies)).fetchall()
+        if over:
+            fails.append(f"{scope.label}: a player drafted twice in one draft beyond the league's {copies} "
+                         f"copies, or twice by one franchise: {[tuple(r)[:2] for r in over[:5]]}")
         bad = conn.execute(f"""SELECT round, pick, player FROM {t} WHERE season = ? AND league_id = ? AND player IS NOT NULL
                                AND player GLOB '*[^0-9]*' AND player NOT IN (?, ?)""", (*q, *self.SKIPPED)).fetchall()
         if bad:
