@@ -7,7 +7,7 @@ from . import theme
 
 NAV_LINKS = [("/ownership/", "OWNERSHIP"), ("/viz/player", "PLAYER"), ("/viz/offense", "TEAM OFFENSE"),
              ("/viz/defense", "TEAM DEFENSE"), ("/matchups/", "MATCHUPS"), ("/matchup/", "MATCHUP CARD"), ("/devy/", "DEVY"),
-             ("/idp/", "IDP START"), ("/defense/", "DEFENSE MAP"), ("/recap/", "RECAP VIDEO"), ("/roster-value/", "ROSTER VALUE")]
+             ("/idp/", "IDP START"), ("/defense/", "DEFENSE MAP"), ("/wheel/", "IDP WHEEL"), ("/wheel2/", "IDP V2"), ("/recap/", "RECAP VIDEO"), ("/roster-value/", "ROSTER VALUE")]
 
 # The hub at "/" (v1's landing page; the React pages' "Hub" link points here). Only ported apps.
 HUB_APPS = [
@@ -20,6 +20,8 @@ HUB_APPS = [
     ("/devy/", "Devy Tracker", "Your devy players and the best unrostered college players, with CFB stats, size and draft class"),
     ("/idp/", "IDP Start/Sit", "Who to start each week: snap-share trend, points by category under each league's MFL rules, stable vs big-play scoring"),
     ("/defense/", "Defense Map", "Heat map of where each defense allows targets, completions and air yards, by lane and depth, vs the league"),
+    ("/wheel/", "IDP Matchup Wheel", "Which offenses are best to play IDPs against: pass blocking, QB sack rate and tackles allowed by position"),
+    ("/wheel2/", "IDP Wheel v2", "Your IDPs ranked by form and snaps under each league's rules, with the matchup wheel as background"),
     ("/recap/", "Recap Video", "Pick a week and matchup, preview the keyframes and win-probability curve, then render the recap MP4 (league 30590)"),
     ("/roster-value/", "Roster Value", "Year-end keep or cut: who made your best lineup better each week and who only held a roster spot, per league"),
 ]

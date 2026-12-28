@@ -18,6 +18,7 @@ What it answers, per MFL league (never pooled across leagues: scoring differs):
      last-3 PPG, for each week.
 """
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -363,6 +364,32 @@ def style_labels(rows):
         r["style"] = None if s is None else ("Floor" if s >= q3 else "Big-play" if s <= q1 else "Balanced")
 
 
+# ---------------------------------------------------------------------------------------------- injuries
+PARKED_SLOTS = ("INJURED_RESERVE", "TAXI_SQUAD")   # MFL roster slots that cannot be started
+CANNOT_PLAY = re.compile(r"^IR\b|injured reserve|^out|doubtful|suspen|retired|physically unable|non.football", re.I)
+
+
+def merge_injuries(espn, mfl):
+    """{gsis: {status, out, note, pulled}}. Either source saying a player cannot play wins: MFL carries IR players that
+    ESPN's injury list has dropped. MFL's label is shown when both rule the player out (it names the IR type)."""
+    out = {}
+    for gid in set(espn) | set(mfl):
+        e, m = espn.get(gid), mfl.get(gid)
+        ruled = [r for r in (m, e) if r and CANNOT_PLAY.search(r["status"] or "")]
+        shown = ruled[0] if ruled else next((r for r in (m, e) if r and r["status"] != "Active"), e or m)
+        out[gid] = {"status": shown["status"], "out": bool(ruled), "note": shown["note"], "pulled": e and e["pulled"]}
+    return out
+
+
+def load_injuries(conn, season=SEASON):
+    """merge_injuries over the latest ESPN pull and MFL's current list."""
+    espn = {r["gsis_id"]: {"status": r["status"], "note": r["note"], "pulled": r["pulled_at"]}
+            for r in conn.execute("SELECT gsis_id, status, note, pulled_at FROM mart_wheel_injury")}
+    mfl = {r["gsis_id"]: {"status": r["mfl_status"], "note": r["mfl_details"]} for r in conn.execute(
+        "SELECT gsis_id, mfl_status, mfl_details FROM mart_injury_mfl WHERE gsis_id IS NOT NULL AND season = ?", (season,))}
+    return merge_injuries(espn, mfl)
+
+
 # ----------------------------------------------------------------------------------------------- context
 def played_teams(conn, season=SEASON):
     out = {}
@@ -487,13 +514,17 @@ def build_league(conn, league_id, asof=None):
     rows = player_table(df, asof, rel, played_teams=played)
     style_labels(rows)
     own, my_pool = ownership(conn, league_id)
+    hurt = load_injuries(conn)
     bye = {t for t in {r["team"] for r in rows} if played.get(asof) is not None and t not in played[asof]}
     for r in rows:
         r["owner"] = own.get(r["gsis_id"], {"status": "free"})
         r["bye"] = r["team"] in bye
+        r["injury"] = hurt.get(r["gsis_id"])
+        r["out"] = bool((r["injury"] or {}).get("out")) or r["owner"].get("slot") in PARKED_SLOTS
     lr = lineup_rules(conn, league_id)
-    mine = [r for r in rows if r["owner"]["status"] == "mine" and r["proj"] is not None and not r["bye"]]
-    free = [r for r in rows if r["owner"]["status"] == "free" and r["in_pool"] and r["proj"] is not None and not r["bye"]]
+    mine = [r for r in rows if r["owner"]["status"] == "mine" and r["proj"] is not None and not r["bye"] and not r["out"]]
+    free = [r for r in rows if r["owner"]["status"] == "free" and r["in_pool"] and r["proj"] is not None and not r["bye"]
+            and not r["out"]]
     league = conn.execute("SELECT name FROM mart_mfl_leagues WHERE league_id = ?", (league_id,)).fetchone()
     return _clean({
         "league_id": league_id, "league": league[0] if league else league_id, "season": SEASON, "through_week": through,

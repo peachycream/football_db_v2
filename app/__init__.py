@@ -29,6 +29,10 @@ def create_app() -> Flask:
     app.register_blueprint(idp_start_bp)
     from .def_zones import bp as def_zones_bp
     app.register_blueprint(def_zones_bp)
+    from .wheel import bp as wheel_bp
+    app.register_blueprint(wheel_bp)
+    from .wheel2 import bp as wheel2_bp
+    app.register_blueprint(wheel2_bp)
     from .recap import bp as recap_bp
     app.register_blueprint(recap_bp)
     from .roster_value import bp as roster_value_bp
