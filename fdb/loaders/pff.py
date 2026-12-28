@@ -139,12 +139,14 @@ class CoverageSchemeWeekLoader(PffWeekLoader):
 
 # PFF rows that break wins <= opportunities <= pass-rush snaps (or sacks <= snaps) AT SOURCE, stored verbatim and
 # named here so the check stays strict for every other row. (season, season_type, week, pff id)
-PASS_RUSH_ERRATA = {   # the complete list for 2016-2026 wk2: 5 rows in 217 weeks, all 1-2 snap DB/LB rushes
+PASS_RUSH_ERRATA = {   # 7 rows, complete through 2026 wk15, all 1-2 snap DB/LB rushes
     (2016, "POST", 21, 7864),    # Logan Ryan NE CB (Super Bowl LI): 2 wins on 1 opportunity
     (2018, "REG", 2, 6157),      # Patrick Peterson ARZ CB: 1 win on 0 opportunities
     (2022, "REG", 12, 43645),    # Jake Hansen HST LB: 2 sacks on 1 pass-rush snap
     (2023, "REG", 15, 97340),    # Cameron Mitchell CLV CB: 2 wins on 1 opportunity; PFF's own win rate 200.0
     (2024, "REG", 13, 124326),   # Antonio Johnson JAX S: 2 wins on 1 opportunity; PFF's own win rate 200.0
+    (2026, "REG", 6, 174971),    # Dillon Thieneman CHI S: 1 win on 0 opportunities
+    (2026, "REG", 7, 100612),    # Craig Woodson NE S: 2 wins on 1 opportunity; PFF's own win rate 200.0
 }
 
 

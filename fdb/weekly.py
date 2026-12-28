@@ -147,6 +147,14 @@ def run() -> int:
         st["steps"].append(step)
         rc = rc or step["rc"]
 
+    try:   # a frozen copy of every app's mart for this week (data/snapshots/); a failure here is only a note
+        from . import snapshot
+        made = snapshot.write(conn)
+        if made:
+            notes.append(f"Weekly snapshot: {made[0]} ({len(made[1])} marts)" + (f", {len(made[2])} FAILED: {made[2][0]}" if made[2] else ""))
+    except Exception as e:
+        notes.append(f"Weekly snapshot was not written: {type(e).__name__}: {e}")
+
     st.update(state="failed" if rc else "ok", finished_at=utcnow().isoformat(),
               current_season=season,
               completed_weeks=[f"{t}{w}" for t, w in schedule.completed_weeks(conn, season)] if season else [],

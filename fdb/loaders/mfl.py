@@ -643,6 +643,13 @@ class UpcomingGamesLoader(ProjectedScoresLoader):
 
     warn_new_fields = False   # result/spread/score appear as the week is played; this table keeps only the pairing
 
+    def empty_is_valid(self, conn, scope):
+        """Before the pairings are posted MFL answers with the franchise list and no `matchup` (seen 2026: 30590 wk14, 60398
+        wk12 and wk16; a later fetch of the same week had games). That is the source's own "no pairings yet": the snapshot
+        loads zero rows. A payload with neither is still refused."""
+        d = json.loads(self.raw_rec.read_bytes())["weeklyResults"]
+        return not d.get("matchup") and bool(api.as_list(d.get("franchise")))
+
     def checks(self, conn, scope):
         q = (scope.season, scope.league, scope.week, scope.snapshot)
         rows = conn.execute("""SELECT id, opponent_id FROM core_mfl_upcoming_games
@@ -656,8 +663,8 @@ class UpcomingGamesLoader(ProjectedScoresLoader):
         stray = sorted({r["id"] for r in rows} - known) if known else []
         if stray:
             fails.append(f"{scope.label}: franchises not in core_mfl_franchises: {stray}")
-        if len(rows) < 2:
-            fails.append(f"{scope.label}: only {len(rows)} game rows")
+        if len(rows) == 1:   # zero rows only gets here through empty_is_valid
+            fails.append(f"{scope.label}: only 1 game row")
         return fails
 
 

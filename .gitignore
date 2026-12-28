@@ -25,3 +25,5 @@ data/cache/
 data/flex_position/
 # Depth chart landscape report output (rebuildable)
 reports/
+# Week-over-week mart snapshots (fdb/snapshot.py). NOT rebuildable: do not delete
+data/snapshots/
