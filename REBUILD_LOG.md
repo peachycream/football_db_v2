@@ -1301,20 +1301,20 @@ Built: `fdb/landscape_refresh.py` (`python -m fdb.landscape_refresh [--apply]`: 
 
 ## IDP matchup wheel (2026-12-26)
 
-`/wheel/`: schema 068 (views `mart_wheel_passblock_week`, `mart_wheel_qb_week`), `fdb/wheel.py`, `app/wheel.py`. Applied to fdb.db after backup `database/pre_wheel068_20261226.db`. Check vs The IDP Show CIN wk16 graphic: P2S 16.7% exact, pass-block rank 29 and DL rank 30 match; DL value 13.8 vs 15.9, pass-block value 66.8 vs 73.0 differ (their definitions unknown). Uncommitted.
+`/wheel/`: schema 068 (views `mart_wheel_passblock_week`, `mart_wheel_qb_week`), `fdb/wheel.py`, `app/wheel.py`. Applied to fdb.db after backup `database/pre_wheel068_20261226.db`. Check vs The IDP Show CIN wk16 graphic: P2S 16.7% exact, pass-block rank 29 and DL rank 30 match; DL value 13.8 vs 15.9, pass-block value 66.8 vs 73.0 differ (their definitions unknown).
 
 ## Weekly mart snapshots (2026-12-27)
 
-`fdb/snapshot.py`, run by `fdb weekly` (`python -m fdb.snapshot` by hand): every `mart_*` (current season, latest roster snapshot) to `data/snapshots/<season>/<REG><week>/*.csv.gz` + `manifest.json`. Earlier weeks are never touched. About 15 MB a week; gitignored and NOT rebuildable. History starts at REG15. Tests `tests/test_snapshot.py`. Uncommitted.
+`fdb/snapshot.py`, run by `fdb weekly` (`python -m fdb.snapshot` by hand): every `mart_*` (current season, latest roster snapshot) to `data/snapshots/<season>/<REG><week>/*.csv.gz` + `manifest.json`. Earlier weeks are never touched. About 15 MB a week; gitignored and NOT rebuildable. History starts at REG15. Tests `tests/test_snapshot.py`.
 
 ## Weekly run failures fixed (2026-12-27)
 
 - `mfl.upcoming_games`: a franchise list with no `matchup` is MFL saying the pairings are not posted; it now loads zero rows. A payload with neither is still refused.
 - `pff.pass_rush_week`: two source rows added to `PASS_RUSH_ERRATA` (2026 wk6 174971, wk7 100612).
-- Proven on a copy of the live DB (all 85 upcoming scopes and both PFF weeks load); suite 707 OK. The live DB picks it up at the next `fdb weekly`. Uncommitted.
+- Proven on a copy of the live DB (all 85 upcoming scopes and both PFF weeks load); suite 707 OK. The live DB picks it up at the next `fdb weekly`.
 
 ## IDP wheel v2 (2026-12-27)
 
-`/wheel2/`: my IDPs ranked by the idp_start start score (no opponent input); wheel as background on nflverse tackles. Schema 069 (listed starter) and 070 (nflverse tackles, ESPN injury) applied after backups. Six matchup stats failed the pre-set backtest: analysis/wheel_v2/. Uncommitted.
+`/wheel2/`: my IDPs ranked by the idp_start start score (no opponent input); wheel as background on nflverse tackles. Schema 069 (listed starter) and 070 (nflverse tackles, ESPN injury) applied after backups. Six matchup stats failed the pre-set backtest: analysis/wheel_v2/.
 
-- 2026-12-27 fix: v2 read injuries from ESPN only, so players MFL lists as IR could be started. Now either source rules a player out (app/wheel2.py merge_injuries), and IR-slot / taxi players are never started. /idp/ is unchanged.
+- 2026-12-27 fix: v2 read injuries from ESPN only, so players MFL lists as IR could be started. Now either source rules a player out (app/wheel2.py merge_injuries), and IR-slot / taxi players are never started. The rule now lives in fdb/idp_start.py and /idp/ uses it too.

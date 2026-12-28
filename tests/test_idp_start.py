@@ -111,6 +111,15 @@ class Table(unittest.TestCase):
         low = {"games_mean": 12.0, "all": {"tier:volatile": {"r_full": -0.3}}}
         self.assertAlmostEqual(I.shrink_k(low, "volatile"), 12 * .95 / .05)    # clipped at .05, never infinite
 
+    def test_either_injury_source_rules_a_player_out(self):
+        def e(s):
+            return {"status": s, "note": "", "pulled": "x"}
+        r = I.merge_injuries({"a": e("Active"), "c": e("Questionable")},
+                             {"a": {"status": "IR", "note": ""}, "b": {"status": "IR-PUP", "note": ""}})
+        self.assertEqual((r["a"]["out"], r["a"]["status"]), (True, "IR"))
+        self.assertTrue(r["b"]["out"])
+        self.assertFalse(r["c"]["out"])
+
     def test_style_quartiles(self):
         rows = [{"in_pool": True, "stable_share": s / 10} for s in range(1, 11)]
         I.style_labels(rows)
