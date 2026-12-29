@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from . import config, recap_wp
+from . import config, recap_wp, play_anim
 
 W, H, FPS = 1920, 1080, 30
 MX, MY = int(W * 0.05), int(H * 0.05)            # 5% safe margins
@@ -40,6 +40,11 @@ FINISH_HOLD = 5.0                                 # the last window holds at lea
 FEED_Y = 222
 CHART = (MX, 215, 1340, H - MY - 40)             # x0, y0, x1, y1
 FEED_X, CARD_W, CARD_H, CARD_GAP = 1384, W - MX - 1384, 110, 12
+TICKER_Y, TICKER_H, TICKER_SPEED, TICKER_TOP = 1034, 46, 110, 3   # below the chart; px per second; players per position
+CARD_IN, CARD_OUT = 7.0, 8.0          # opening and closing title cards
+PIVOTS, PIVOT = 5, play_anim.TOTAL + 1.4                            # turning-point reel: plays shown, seconds each
+TICKER_BEST = 5                                   # best starters of the game, ahead of the position lists
+POS_ORDER = ("QB", "RB", "WR", "TE", "PK", "PN", "DT", "DE", "LB", "CB", "S")
 
 
 @lru_cache(maxsize=64)
@@ -152,6 +157,86 @@ def franchise_meta(conn, league, season, fa, fb):
     return out
 
 
+def top_scorers(conn, league, season, week, fa, fb, meta, top=TICKER_TOP):
+    """[(heading, [{name, nfl, abbr, color, pts}])]: the game's best starters, then the best at each position, by MFL's official score."""
+    alias = {r["abbr"]: r["team"] for r in conn.execute("SELECT abbr, team FROM team_aliases")}
+    by, best = {}, []
+    for r in conn.execute("""SELECT l.franchise_id f, l.score, p.position pos, p.name, COALESCE(w.team, p.team) team FROM core_mfl_lineups l
+            JOIN core_mfl_players p ON p.season = l.season AND p.league_id = l.league_id AND p.id = l.id
+            LEFT JOIN player_ids i ON i.source = 'mfl' AND i.source_id = l.id
+            LEFT JOIN core_rosters_weekly w ON w.season = l.season AND w.week = l.week AND w.gsis_id = i.gsis_id
+            WHERE l.league_id = ? AND l.season = ? AND l.week = ? AND l.status = 'starter' AND l.franchise_id IN (?, ?) AND l.score IS NOT NULL
+            ORDER BY l.score DESC, p.name""", (league, season, week, fa, fb)):
+        group = by.setdefault(r["pos"], [])
+        m = meta[r["f"]]
+        player = {"name": person(r["name"]), "nfl": alias.get(r["team"], r["team"]) or "FA", "abbr": m["abbr"], "color": m["color"],
+                  "pts": float(r["score"])}
+        if len(best) < TICKER_BEST:
+            best.append(player)
+        if len(group) < top:
+            group.append(player)
+    order = [p for p in POS_ORDER if p in by] + sorted(p for p in by if p not in POS_ORDER)
+    return ([("TOP GAME SCORERS", best)] if best else []) + [(p, by[p]) for p in order]
+
+
+def title_history(conn, league, season):
+    """Earlier title games, newest first: each season's last week with results, when that week holds exactly one game."""
+    out = []
+    for (yr,) in conn.execute("SELECT DISTINCT season FROM core_mfl_weekly_results WHERE league_id = ? AND season < ? ORDER BY season DESC",
+                              (league, season)).fetchall():
+        game = conn.execute("""SELECT r.score, f.name FROM core_mfl_weekly_results r
+                JOIN core_mfl_franchises f ON f.league_id = r.league_id AND f.season = r.season AND f.id = r.id
+                WHERE r.league_id = ? AND r.season = ? AND r.week = (SELECT MAX(week) FROM core_mfl_weekly_results WHERE league_id = ? AND season = ?)
+                ORDER BY r.score DESC""", (league, yr, league, yr)).fetchall()
+        if len(game) == 2:
+            win, lose = ({"name": re.sub(r"<[^>]+>", "", g["name"]).strip(), "pts": float(g["score"])} for g in game)
+            out.append({"season": yr, "winner": win, "loser": lose})
+    return out
+
+
+def pivotal_plays(conn, rows, n=PIVOTS):
+    """The n scoring plays that moved win probability most, in game order, with the play-by-play needed to draw each."""
+    plays = [r for r in rows if r["kind"] == "play"]
+    out = []
+    for r in sorted(plays, key=lambda r: -abs(r["swing"])):
+        if len(out) >= n or abs(r["swing"]) < 0.005:
+            break
+        b = conn.execute("""SELECT posteam, home_team, away_team, qtr, game_seconds_remaining AS gsr, yardline_100, yards_gained, play_type,
+                down, ydstogo, complete_pass, interception, sack, touchdown, "desc" AS text
+                FROM core_pbp WHERE game_id = ? AND play_id = ?""", (r["game_id"], r["play_id"])).fetchone()
+        if b is not None and b["yardline_100"] is not None:
+            out.append({"state": r, "pbp": dict(b)})
+    return sorted(out, key=lambda x: x["state"]["t"])
+
+
+def clock(qtr, gsr):
+    """game seconds remaining -> the clock within the quarter (overtime counts from its own zero)."""
+    left = int(gsr or 0) - max(0, 4 - int(qtr)) * 900
+    return f"{left // 60}:{left % 60:02d}"
+
+
+def head_to_head(conn, league, season, week, fa, fb):
+    """Meetings of the two franchises before this week, newest first, scored from fa's side."""
+    rows = conn.execute("""SELECT a.season, a.week, a.score sa, b.score sb FROM core_mfl_weekly_results a
+            JOIN core_mfl_weekly_results b ON b.league_id = a.league_id AND b.season = a.season AND b.week = a.week
+                 AND b.id = a.opponent_id AND b.opponent_id = a.id
+            WHERE a.league_id = ? AND a.id = ? AND a.opponent_id = ? AND (a.season < ? OR (a.season = ? AND a.week < ?))
+            ORDER BY a.season DESC, a.week DESC""", (league, fa, fb, season, season, week)).fetchall()
+    return [{"season": r["season"], "week": r["week"], "a": float(r["sa"]), "b": float(r["sb"])} for r in rows]
+
+
+def team_cards(conn, league, season, week, fa, fb):
+    """{franchise: coach and record going into the game} (MFL owner name; all of this season's results before `week`)."""
+    out = {}
+    for f in (fa, fb):
+        owner = conn.execute("SELECT owner_name FROM core_mfl_franchises WHERE league_id=? AND season=? AND id=?", (league, season, f)).fetchone()
+        n = dict(conn.execute("""SELECT result, COUNT(*) FROM core_mfl_weekly_results WHERE league_id=? AND season=? AND id=? AND week<?
+                                 GROUP BY result""", (league, season, f, week)).fetchall())
+        rec = f"{n.get('W', 0)}-{n.get('L', 0)}" + (f"-{n['T']}" if n.get("T") else "")
+        out[f] = {"coach": (owner["owner_name"] or "").strip() if owner else "", "record": rec}
+    return out
+
+
 def window_label(win):
     day, hm = (win["kickoff_et"].split(" ") + ["", ""])[:2]
     part = win["slot"].split(" ")[-1].upper()
@@ -166,7 +251,7 @@ def window_label(win):
 class Story:
     """Everything the frames and cue files need, computed once."""
 
-    def __init__(self, rows, summary, meta, fa, fb, minutes, min_pts):
+    def __init__(self, rows, summary, meta, fa, fb, minutes, min_pts, pivots=()):
         self.rows, self.s, self.meta, self.fa, self.fb = rows, summary, meta, fa, fb
         self.wins = sorted(summary["windows"], key=lambda w: w["t0"])
         n = len(self.wins)
@@ -198,6 +283,13 @@ class Story:
             sg["d"] = sg["v1"] - sg["v0"]             # seconds the lines move; a tail added below holds them still
         self._callouts(min_pts)
         self._add_tails()
+        self.pivots = list(pivots)
+        at = {(s["game_id"], s["play_id"]): s["vt"] for s in self.states if s["kind"] == "play"} if self.pivots else {}
+        self.holds = sorted((at[x["state"]["game_id"], x["state"]["play_id"]], i) for i, x in enumerate(self.pivots))
+
+    def out(self, v):
+        """story time -> video time: every turning point before v has paused the story for PIVOT seconds."""
+        return CARD_IN + v + PIVOT * sum(h < v for h, _ in self.holds)
 
     def _add_tails(self):
         """Lengthen each window so its big cards finish on screen; everything after moves later by the same amount."""
@@ -328,7 +420,12 @@ class Story:
 
 # ------------------------------------------------------------------------------------------------ drawing
 class Painter:
-    def __init__(self, story, label_a, label_b):
+    def __init__(self, story, label_a, label_b, scorers=(), history=(), meetings=None, anims=None, cards=None, season=None):
+        self.cards, self.season = cards or {}, season
+        self.anims = anims or {}
+        self.tag = "TITLE GAME" if story.s.get("round_label") == "CHAMPIONSHIP" else story.s.get("round_label", "")
+        series = None if meetings is None else (story.meta[story.fa], story.meta[story.fb], meetings)
+        self.tape = self._tape(scorers, history, series)
         self.S, self.fa, self.fb = story, story.fa, story.fb
         self.A, self.B = story.meta[story.fa], story.meta[story.fb]
         self.title = (label_a, label_b)
@@ -800,9 +897,261 @@ class Painter:
         self.confetti(img, t, [win_m["color"], win_m["color"], GOLD, WHITE, (255, 255, 255)])
         return img
 
-    def frame(self, v):
+    @staticmethod
+    def result_of(b):
+        if b["interception"]: return "Interception"
+        if b["touchdown"]: return "Touchdown"
+        if b["sack"]: return "Sack"
+        if b["play_type"] == "pass": return "Complete" if b["complete_pass"] else "Incomplete"
+        return {"run": "Rush", "punt": "Punt", "kickoff": "Kickoff", "field_goal": "Field goal"}.get(b["play_type"], "Play")
+
+    def pivot(self, n, t, h):
+        """a turning point: the play animated in the main area, the scoreboard display moved to the top right."""
+        anim = self.anims.get(n)
+        if anim is None:
+            return self.pivot_card(n, t)
+        S = self.S
+        img = Image.new("RGB", (W, H), BG)
+        img.paste(anim.panel(t).resize((1072, TICKER_Y - 8), Image.LANCZOS), (40, 4))
+        after = t >= play_anim.END                       # the scoreboard changes when the play does
+        img.paste(self.story_frame(h + 0.9 if after else h - 1 / FPS).resize((760, 428), Image.LANCZOS), (1136, 28))
+        d = ImageDraw.Draw(img)
+        d.rectangle((1134, 26, 1897, 457), outline=GOLD, width=2)
+        play = S.pivots[n]
+        st, b = play["state"], play["pbp"]
+        swing = st["swing"]
+        m = self.A if swing >= 0 else self.B
+        star = sorted(st["parts"], key=lambda q: (q["f"] != m["id"], -abs(q["pts"])))[0]
+        sm = S.meta[star["f"]]
+        cx, fa = 1516, self.fade_to_bg
+        d.text((cx, 505), f"TURNING POINT {n + 1} OF {len(S.pivots)}", font=font(FB, 28), fill=GOLD, anchor="mm")
+        name = person(star["name"])
+        d.text((cx, 575), name, font=fit(d, name, FB, 68, 760), fill=WHITE, anchor="mm")
+        d.text((cx, 640), f"{star['pts']:+.1f} PTS  \u00b7  {sm['name']}", font=fit(d, f"{star['pts']:+.1f} PTS  \u00b7  {sm['name']}", FH, 36, 760), fill=sm["color"], anchor="mm")
+        down = f"  \u00b7  {int(b['down'])} & {int(b['ydstogo'])}" if b["down"] else ""
+        d.text((cx, 700), f"{b['away_team']} @ {b['home_team']}  \u00b7  Q{int(b['qtr'])} {clock(b['qtr'], b['gsr'])}{down}", font=font(FB, 26), fill=GREY, anchor="mm")
+        f = font(FR, 26)
+        lines = [""]
+        for word in re.sub(r"^(\([^)]*\)\s*)+", "", b["text"] or "").split():
+            trial = (lines[-1] + " " + word).strip()
+            if d.textlength(trial, font=f) <= 740:
+                lines[-1] = trial
+            else:
+                lines.append(word)
+        for k, line in enumerate(lines[:3]):
+            d.text((cx, 750 + 36 * k), line, font=f, fill=WHITE, anchor="mm")
+        a3 = ease((t - play_anim.END) / 0.4)
+        u = ease((t - play_anim.END - 0.3) / 1.2)
+        wa = st["wp_a"] - swing * (1 - u)
+        d.text((cx, 885), f"{m['abbr']} +{100 * abs(swing):.0f} WIN PROBABILITY", font=font(FH, 44), fill=fa(m["color"], a3), anchor="mm")
+        x0, bw, by = 1136, 760, 975
+        d.text((x0, by - 30), f"{self.A['abbr']} {100 * wa:.0f}%", font=font(FH, 34), fill=WHITE, anchor="lm")
+        d.text((x0 + bw, by - 30), f"{100 * (1 - wa):.0f}% {self.B['abbr']}", font=font(FH, 34), fill=WHITE, anchor="rm")
+        d.rounded_rectangle((x0, by, x0 + bw, by + 24), 12, fill=self.B["color"])
+        d.rounded_rectangle((x0, by, max(x0 + 24, x0 + bw * wa), by + 24), 12, fill=self.A["color"])
+        return img
+
+    def pivot_card(self, n, t):
+        """text card, for a play FTN has not charted."""
+        S = self.S
+        play = S.pivots[n]
+        st, b = play["state"], play["pbp"]
+        swing = st["swing"]
+        m = self.A if swing >= 0 else self.B
+        fa = self.fade_to_bg
+        parts = sorted(st["parts"], key=lambda q: (q["f"] != m["id"], -abs(q["pts"])))   # the side that gained leads the card
+        star = parts[0]
+        sm = S.meta[star["f"]]
+        img = self.backdrop(("pivot", m["id"]), [(W // 2, 420, 900, m["color"], 0.28)])
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, W, 8), fill=GOLD)
+        d.text((W // 2, 70), f"TURNING POINT {n + 1} OF {len(S.pivots)}", font=font(FB, 30), fill=GOLD, anchor="mm")
+
+        a1 = ease((t - 0.1) / 0.4)                                              # player
+        lg = self.with_alpha(self.mid[sm["id"]], a1)
+        img.paste(lg, (W // 2 - 70, 118), lg)
+        name = person(star["name"])
+        d.text((W // 2, 340), name, font=fit(d, name, FB, 110, W - 2 * MX), fill=fa(WHITE, a1), anchor="mm")
+        d.text((W // 2, 430), f"{star['pts']:+.1f} PTS  \u00b7  {sm['name']}", font=font(FH, 46), fill=fa(sm["color"], a1), anchor="mm")
+        if len(parts) > 1:
+            q = parts[1]
+            d.text((W // 2, 482), f"also {person(q['name'])} {q['pts']:+.1f} ({S.meta[q['f']]['abbr']})", font=font(FR, 28), fill=fa(GREY, a1), anchor="mm")
+
+        a2 = ease((t - 0.8) / 0.4)                                              # play
+        down = f"  \u00b7  {int(b['down'])} & {int(b['ydstogo'])}" if b["down"] else ""
+        d.text((W // 2, 558), f"{self.result_of(b).upper()}  \u00b7  {b['away_team']} @ {b['home_team']}  \u00b7  Q{int(b['qtr'])} {clock(b['qtr'], b['gsr'])}{down}",
+               font=font(FB, 30), fill=fa(GOLD, a2), anchor="mm")
+        text = re.sub(r"^(\([^)]*\)\s*)+", "", b["text"] or "")             # drop the leading clock and formation notes
+        f = font(FR, 36)
+        words, lines = text.split(), [""]
+        for word in words:
+            trial = (lines[-1] + " " + word).strip()
+            if d.textlength(trial, font=f) <= 1500:
+                lines[-1] = trial
+            else:
+                lines.append(word)
+        for k, line in enumerate(lines[:3]):
+            d.text((W // 2, 620 + 48 * k), line, font=f, fill=fa(WHITE, a2), anchor="mm")
+
+        a3 = ease((t - 1.8) / 0.4)                                              # swing
+        u = ease((t - 2.2) / 1.4)
+        wa = st["wp_a"] - swing * (1 - u)
+        d.text((W // 2, 810), f"{m['abbr']} +{100 * abs(swing):.0f} WIN PROBABILITY", font=font(FH, 72), fill=fa(m["color"], a3), anchor="mm")
+        bw, by = 1300, 920
+        x0 = W // 2 - bw // 2
+        d.text((x0, by - 34), f"{self.A['abbr']} {100 * wa:.0f}%", font=font(FH, 44), fill=fa(WHITE, a3), anchor="lm")
+        d.text((x0 + bw, by - 34), f"{100 * (1 - wa):.0f}% {self.B['abbr']}", font=font(FH, 44), fill=fa(WHITE, a3), anchor="rm")
+        d.rounded_rectangle((x0, by, x0 + bw, by + 30), 15, fill=fa(self.B["color"], a3))
+        d.rounded_rectangle((x0, by, max(x0 + 30, x0 + bw * wa), by + 30), 15, fill=fa(self.A["color"], a3))
+        return img
+
+    @staticmethod
+    def _tape(scorers, history=(), series=None):
+        """one full loop of the ticker as a single image; None when there is nothing to show."""
+        runs = []                                     # (text, font, colour, space after)
+        for pos, players in scorers:
+            runs.append((pos, font(FH, 28), GOLD, 18))
+            for p in players:
+                runs += [(p["name"], font(FB, 24), WHITE, 10), (p["nfl"], font(FR, 22), GREY, 10),
+                         (p["abbr"], font(FB, 18), p["color"], 10), (f"{p['pts']:.1f}", font(FH, 28), p["color"], 36)]
+            runs.append(("|", font(FR, 26), LINE, 36))
+        if history:
+            runs.append(("TITLE HISTORY", font(FH, 28), GOLD, 18))
+            for g in history:
+                w, l = g["winner"], g["loser"]
+                runs += [(str(g["season"]), font(FB, 18), GOLD, 10), (w["name"], font(FB, 24), WHITE, 10), (f"{w['pts']:,.2f}", font(FH, 28), WHITE, 10),
+                         ("def.", font(FR, 22), GREY, 10), (l["name"], font(FR, 22), GREY, 10), (f"{l['pts']:,.2f}", font(FH, 28), GREY, 36)]
+            runs.append(("|", font(FR, 26), LINE, 36))
+        if series:
+            a, b, games = series
+            wa = sum(g["a"] > g["b"] for g in games)
+            wb = sum(g["b"] > g["a"] for g in games)
+            runs.append((f"{a['abbr']} vs {b['abbr']} HISTORY", font(FH, 28), GOLD, 18))
+            if not games:
+                runs.append(("first meeting on record", font(FB, 24), WHITE, 36))
+            else:
+                lead = f"series tied {wa}-{wb}" if wa == wb else f"{(a if wa > wb else b)['abbr']} leads {max(wa, wb)}-{min(wa, wb)}"
+                if len(games) > wa + wb:
+                    lead += f" ({len(games) - wa - wb} tied)"
+                runs.append((lead, font(FB, 24), WHITE, 36))
+                for g in games:
+                    runs += [(f"{g['season']} WK {g['week']}", font(FB, 18), GOLD, 12),
+                             (f"{a['abbr']} {g['a']:,.2f}", font(FH, 28), a["color"], 14),
+                             (f"{b['abbr']} {g['b']:,.2f}", font(FH, 28), b["color"], 36)]
+            runs.append(("|", font(FR, 26), LINE, 36))
+        if not runs:
+            return None
+        width = int(sum(f.getlength(t) + gap for t, f, _, gap in runs)) + 1
+        tape = Image.new("RGB", (width, TICKER_H), PANEL)
+        d = ImageDraw.Draw(tape)
+        x = 0.0
+        for t, f, col, gap in runs:
+            d.text((x, TICKER_H / 2), t, font=f, fill=col, anchor="lm")
+            x += f.getlength(t) + gap
+        return tape
+
+    def ticker(self, img, v):
+        if self.tape is None:
+            return img
+        x = W // 3 - int(v * TICKER_SPEED) % self.tape.width
+        while x > 0:
+            x -= self.tape.width
+        while x < W:
+            img.paste(self.tape, (x, TICKER_Y))
+            x += self.tape.width
+        d = ImageDraw.Draw(img)
+        d.line((0, TICKER_Y, W, TICKER_Y), fill=GOLD, width=2)
+        d.rectangle((0, TICKER_Y, 210, TICKER_Y + TICKER_H), fill=GOLD)
+        d.text((105, TICKER_Y + TICKER_H / 2), self.tag, font=fit(d, self.tag, FB, 22, 190), fill=BG, anchor="mm")
+        return img
+
+    def story_frame(self, v):
         k = self.S.seg_at(v)["kind"]
         return {"intro": self.intro, "play": self.play, "cut": self.cut, "trans": self.trans, "final": self.final}[k](v)
+
+    def _headline(self):
+        league = self.S.s.get("league_name", "").upper().removeprefix("TINO ")
+        return f"{self.season} {league}"
+
+    def _trophy(self, height):
+        path = VIDEO_DIR / "trophy.png"
+        if not path.exists():
+            return None
+        im = Image.open(path).convert("RGBA")
+        im = im.resize((int(im.width * height / im.height), height), Image.LANCZOS)
+        mask = Image.new("L", im.size, 0)               # soft oval, so the photo's edges melt into the card
+        ImageDraw.Draw(mask).ellipse((int(im.width * 0.10), int(height * 0.03), int(im.width * 0.90), int(height * 1.04)), fill=255)
+        im.putalpha(mask.filter(ImageFilter.GaussianBlur(height // 13)))
+        return im
+
+    def open_card(self, t):
+        S = self.S
+        title = S.s.get("round_label") == "CHAMPIONSHIP"
+        img = self.backdrop("open", [(420, 620, 640, self.A["color"], 0.40), (1500, 620, 640, self.B["color"], 0.40)])
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, W, 8), fill=GOLD)
+        fa = self.fade_to_bg
+        a1, a2, a3 = ease((t - 0.2) / 0.6), ease((t - 0.8) / 0.6), ease((t - 1.6) / 0.6)
+        d.text((W // 2, 140), self._headline(), font=font(FH, 108), fill=fa(WHITE, a1), anchor="mm")
+        sub_ = "CHAMPIONSHIP GAME" if title else S.s.get("round_label", "")
+        d.text((W // 2, 255), sub_, font=font(FH, 68), fill=fa(GOLD, a1), anchor="mm")
+        d.text((W // 2, 335), "BETWEEN", font=font(FB, 28), fill=fa(GREY, a2), anchor="mm")
+        for cx, m, slide, name in ((480, self.A, -1, self.title[0]), (1440, self.B, 1, self.title[1])):
+            lg = self.with_alpha(self._logo(m, 300), a2)
+            img.paste(lg, (int(cx - 150 + slide * 300 * (1 - a2)), 390), lg)
+            info = self.cards.get(m["id"], {})
+            d.text((cx, 752), name, font=fit(d, name, FB, 60, 800), fill=fa(m["color"], a2), anchor="mm")
+            d.text((cx, 848), info.get("record", ""), font=font(FH, 76), fill=fa(WHITE, a3), anchor="mm")
+            if info.get("coach"):
+                d.text((cx, 940), f"Coached by {info['coach']}", font=font(FR, 38), fill=fa(GREY, a3), anchor="mm")
+        d.text((W // 2, 540), "&", font=font(FB, 72), fill=fa(GOLD, a2), anchor="mm")
+        return img
+
+    def close_card(self, t):
+        S = self.S
+        title = S.s.get("round_label") == "CHAMPIONSHIP"
+        fin = S.s["final"]
+        side = 0 if fin["mfl_a"] > fin["mfl_b"] else 1
+        m, other = (self.A, self.B) if side == 0 else (self.B, self.A)
+        hi, lo = max(fin["mfl_a"], fin["mfl_b"]), min(fin["mfl_a"], fin["mfl_b"])
+        trophy = self._trophy(1000) if title else None
+        cx = 1220 if trophy else W // 2
+        img = self.backdrop(("close", m["id"], bool(trophy)), [(cx, 520, 900, m["color"], 0.45)])
+        fa = self.fade_to_bg
+        a1, a2, a3 = ease((t - 0.3) / 0.8), ease((t - 1.0) / 0.7), ease((t - 1.8) / 0.7)
+        if trophy:
+            tr = self.with_alpha(trophy, a1)
+            img.paste(tr, (90, 40 + int(30 * (1 - a1))), tr)
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, W, 8), fill=GOLD)
+        head = f"{self._headline()} CHAMPION" if title else f"{self._headline()} \u00b7 {S.s.get('round_label', '')} WINNER"
+        d.text((cx, 140), head, font=fit(d, head, FH, 76, 1260 if trophy else 1700), fill=fa(GOLD, a1), anchor="mm")
+        lg = self.with_alpha(self._logo(m, 430), a2)
+        img.paste(lg, (cx - 215, 240), lg)
+        name = self.title[side]
+        d.text((cx, 750), name, font=fit(d, name, FH, 108, 1200), fill=fa(WHITE, a2), anchor="mm")
+        coach = self.cards.get(m["id"], {}).get("coach")
+        if coach:
+            d.text((cx, 858), f"Coached by {coach}", font=font(FR, 42), fill=fa(GREY, a3), anchor="mm")
+        d.text((cx, 950), f"{m['abbr']} {hi:,.2f}  \u00b7  {other['abbr']} {lo:,.2f}", font=font(FB, 40), fill=fa(WHITE, a3), anchor="mm")
+        self.confetti(img, max(0.0, t - 1.0), [m["color"], m["color"], GOLD, WHITE])
+        return img
+
+    def frame(self, o):
+        """video time o: opening card, the story paused at each turning point for its animation, closing card."""
+        if o < CARD_IN:
+            return self.open_card(o)
+        end = self.S.out(self.S.total)
+        if o >= end:
+            return self.close_card(o - end)
+        o -= CARD_IN
+        for k, (h, n) in enumerate(self.S.holds):
+            start = h + k * PIVOT
+            if o < start:
+                return self.ticker(self.story_frame(o - k * PIVOT), o)
+            if o < start + PIVOT:
+                return self.ticker(self.pivot(n, o - start, h), o)
+        return self.ticker(self.story_frame(o - len(self.S.holds) * PIVOT), o)
 
 
 # ------------------------------------------------------------------------------------------------ outputs
@@ -821,12 +1170,12 @@ def narration(S):
         first = f"{c['name']} {c['label'].split(' · ')[-1]}, {c['pts']:+.1f} for {c['abbr']}."
         second = f" {who} up {abs(lead):.0f}." if abs(lead) >= 0.5 else " All square."
         t = first if len(first.split()) + len(second.split()) > budget else first + second
-        out.append((c["vt"], c["hold"], " ".join(t.split()[:max(budget, 4)])))
+        out.append((S.out(c["vt"]), c["hold"], " ".join(t.split()[:max(budget, 4)])))
     for i, w in enumerate(S.wins):
         st = [s for s in S.states if s["kind"] == "window_end" and s["who"] == w["slot"]][0]
         sg = S.segs[[j for j, s in enumerate(S.segs) if s["kind"] == "cut" and s["win"] == i][0]]
         a, b = S.meta[S.fa]["abbr"], S.meta[S.fb]["abbr"]
-        out.append((sg["v0"], CUT, f"End of {window_label(w).split(' · ')[0].title()}: {a} {st['cum_a']:.0f}, {b} {st['cum_b']:.0f}. "
+        out.append((S.out(sg["v0"]), CUT, f"End of {window_label(w).split(' · ')[0].title()}: {a} {st['cum_a']:.0f}, {b} {st['cum_b']:.0f}. "
                                    f"{a} win probability {100 * st['wp_a']:.0f} percent."))
     out.sort()
     return out
@@ -838,18 +1187,18 @@ def write_cues(S, out_dir):
         w = csv.writer(f)
         w.writerow(["video_ts", "event", "player", "points", "cum_a", "cum_b", "wp_a", "text"])
         for c in S.callouts:
-            w.writerow([f"{c['vt']:.2f}", "callout", c["name"], f"{c['pts']:+.2f}", f"{c['cum_a']:.2f}", f"{c['cum_b']:.2f}", f"{c['wp_a']:.4f}",
+            w.writerow([f"{S.out(c['vt']):.2f}", "callout", c["name"], f"{c['pts']:+.2f}", f"{c['cum_a']:.2f}", f"{c['cum_b']:.2f}", f"{c['wp_a']:.4f}",
                         f"{c['name']} {c['label']}"])
         for i, wn in enumerate(S.wins):
             st = [s for s in S.states if s["kind"] == "window_end" and s["who"] == wn["slot"]][0]
             sg = [s for s in S.segs if s["kind"] == "cut" and s["win"] == i][0]
-            w.writerow([f"{sg['v0']:.2f}", "window_break", "", "", f"{st['cum_a']:.2f}", f"{st['cum_b']:.2f}", f"{st['wp_a']:.4f}", window_label(wn)])
+            w.writerow([f"{S.out(sg['v0']):.2f}", "window_break", "", "", f"{st['cum_a']:.2f}", f"{st['cum_b']:.2f}", f"{st['wp_a']:.4f}", window_label(wn)])
         fin = S.s["final"]
-        w.writerow([f"{S.segs[-1]['v0']:.2f}", "final", "", "", fin["mfl_a"], fin["mfl_b"], f"{fin['wp_a']:.4f}", "FINAL official MFL scores"])
+        w.writerow([f"{S.out(S.segs[-1]['v0']):.2f}", "final", "", "", fin["mfl_a"], fin["mfl_b"], f"{fin['wp_a']:.4f}", "FINAL official MFL scores"])
     rows = sorted(S.callouts, key=lambda c: c["vt"])
     with open(out_dir / "cues.srt", "w", encoding="utf-8") as f:
         for i, c in enumerate(rows, 1):
-            f.write(f"{i}\n{srt_ts(c['vt'])} --> {srt_ts(c['vt'] + c['hold'])}\n{c['name']} {c['label']}  {c['pts']:+.1f}\n\n")
+            f.write(f"{i}\n{srt_ts(S.out(c['vt']))} --> {srt_ts(S.out(c['vt']) + c['hold'])}\n{c['name']} {c['label']}  {c['pts']:+.1f}\n\n")
     lines = ["# Narration draft (about 2.5 words per second of on-screen hold)\n"]
     for ts, hold, text in narration(S):
         lines.append(f"- [{int(ts // 60)}:{ts % 60:05.2f}] ({hold:.1f}s) {text}")
@@ -866,8 +1215,12 @@ def keyframes(P, out_dir):
         shots.append((f"{i + 1:02d}a_window{i + 1}_mid", sg["v0"] + 0.6 * (sg["v1"] - sg["v0"])))
         cg = [s for s in S.segs if s["kind"] == "cut" and s["win"] == i][0]
         shots.append((f"{i + 1:02d}b_break{i + 1}", cg["v1"] - 0.3))
-    shots.append(("98_final_early", S.segs[-1]["v0"] + 1.0))
-    shots.append(("99_final", S.total - 1.0))
+    shots = [(name, S.out(v)) for name, v in shots]
+    for k, (h, n) in enumerate(S.holds):
+        shots.append((f"90_pivot{n + 1}", CARD_IN + h + k * PIVOT + PIVOT - 0.3))
+    shots.append(("98_final_early", S.out(S.segs[-1]["v0"]) + 1.0))
+    shots.append(("99_final", S.out(S.total) - 1.0))
+    shots += [("000_open", CARD_IN - 1.0), ("999_close", S.out(S.total) + CARD_OUT - 1.0)]
     for name, v in shots:
         P.frame(v).save(kd / f"{name}.png")
     return [n for n, _ in shots]
@@ -877,7 +1230,7 @@ def render_mp4(P, out_mp4):
     ff = shutil.which("ffmpeg")
     if not ff:
         raise SystemExit("ffmpeg is not on PATH")
-    n = int(round(P.S.total * FPS))
+    n = int(round((P.S.out(P.S.total) + CARD_OUT) * FPS))
     cmd = [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -897,15 +1250,26 @@ def run(league, season, week, fa, fb, preview=False, minutes=6.0, min_pts=2.0, o
     lg = conn.execute("SELECT name, endWeek FROM core_mfl_league WHERE league_id = ? AND season = ?", (league, season)).fetchone()
     summary["league_name"] = lg["name"]
     summary["round_label"] = "CHAMPIONSHIP" if week == lg["endWeek"] else f"WEEK {week}"
-    S = Story(rows, summary, meta, fa, fb, minutes, min_pts)
+    pivots = pivotal_plays(conn, rows)
+    S = Story(rows, summary, meta, fa, fb, minutes, min_pts, pivots)
+    anims = {}
+    for i, x in enumerate(pivots):
+        try:
+            anims[i] = play_anim.Anim(conn, x["state"]["game_id"], x["state"]["play_id"])
+        except SystemExit as e:                      # not charted by FTN: the text card stands in
+            print(f"  turning point {i + 1}: {e}", flush=True)
     out_dir = Path(out) if out else config.ROOT / "output" / "recap" / f"{league}_{season}_w{week}"
     out_dir.mkdir(parents=True, exist_ok=True)
     recap_wp.write(rows, summary, out_dir)
-    P = Painter(S, meta[fa]["name"], meta[fb]["name"])
+    title = week == lg["endWeek"]                    # the title game gets past champions; any other week gets these two teams
+    P = Painter(S, meta[fa]["name"], meta[fb]["name"], top_scorers(conn, league, season, week, fa, fb, meta),
+                title_history(conn, league, season) if title else (),
+                None if title else head_to_head(conn, league, season, week, fa, fb), anims,
+                team_cards(conn, league, season, week, fa, fb), season)
     write_cues(S, out_dir)
     shots = keyframes(P, out_dir)
     fin = summary["final"]
-    report = {"callouts": len(S.callouts), "dropped": S.dropped, "total_s": round(S.total, 2), "windows": len(S.wins), "keyframes": shots,
+    report = {"callouts": len(S.callouts), "dropped": S.dropped, "total_s": round(S.out(S.total) + CARD_OUT, 2), "animated": len(anims), "windows": len(S.wins), "keyframes": shots,
               "final_matches_mfl": abs(fin["cum_a"] - fin["mfl_a"]) <= 0.05 and abs(fin["cum_b"] - fin["mfl_b"]) <= 0.05}
     if not preview:
         n = render_mp4(P, out_dir / f"recap_{league}_{season}_w{week}.mp4")
