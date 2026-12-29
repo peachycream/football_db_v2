@@ -180,7 +180,16 @@ def build(p, ch, plays, part, all22, who):
         end_y = spot_y
         for k, d in enumerate(deff[len(covered):len(covered) + rushers]):
             d["path"] = [d["start"], (mid + (k % 3 - 1) * 0.9, spot_y - 0.4 - 0.5 * (k // 3))]
-    return dict(los=los, first=los - float(p["ydstogo"] or 0), off=off, deff=deff, carrier=carrier, run=bool(runner),
+    thief = None
+    if plays["ints"] and carrier:
+        thief = next((d for d in deff if d["id"] == p["interception_player_id"]), None)
+    if thief:                       # the interceptor meets the throw, then runs it back toward the offense's own goal
+        spot_at = carrier["path"][-1]
+        back = (spot_at[0], spot_at[1] + float(p["return_yards"] or 0))
+        stop = {p[c] for c in TACKLE_COLS}
+        thief = dict(id=thief["id"], at=spot_at, back=back, yards=int(p["return_yards"] or 0),
+                     tacklers=[o["id"] for o in off if o["id"] in stop])
+    return dict(thief=thief, los=los, first=los - float(p["ydstogo"] or 0), off=off, deff=deff, carrier=carrier, run=bool(runner),
                 complete=complete, end_y=end_y, air=air, who=who,
                 tacklers=made, td=p["touchdown"] in (1, "1"), pick=bool(plays["ints"]), sack=p["sack"] in (1, "1"), gain=gain)
 
@@ -232,6 +241,15 @@ def positions(S, t):
             if t > CATCH and S["carrier"] and not d.get("rush"):          # pursue
                 p = mix(p, pos[S["carrier"]["id"]], min(1.0, (t - CATCH) / (END - CATCH)) * 0.25)
             pos[d["id"]] = p
+    th = S.get("thief")
+    if th and S["deff"] and t >= SNAP:
+        u = min(1.0, (t - SNAP) / (CATCH - SNAP))
+        pos[th["id"]] = mix(pos[th["id"]], th["at"], u * u)
+        if t > CATCH:
+            run_u = min(1.0, (t - CATCH) / (END - CATCH))
+            pos[th["id"]] = mix(th["at"], th["back"], run_u)
+            for g in th["tacklers"]:
+                pos[g] = mix(pos[g], (pos[th["id"]][0] + 1.2, pos[th["id"]][1] + 0.5), run_u)
     if S.get("tacklers") and S["carrier"] and S["deff"] and t >= SNAP:
         bx, by = pos[S["carrier"]["id"]]
         start, stop = (SNAP + 0.3, CATCH) if S["sack"] else (CATCH - 0.3, END)
@@ -277,9 +295,10 @@ def frame(S, p, base, t):
 
     num = lambda o: number(S, o["id"])
     for o in S["off"]:
-        dot(pos[o["id"]], TEAM.get(p["posteam"], "#AA0000"), num(o), o is S["carrier"])
+        dot(pos[o["id"]], TEAM.get(p["posteam"], "#AA0000"), num(o), o is S["carrier"] and not (S["thief"] and t >= CATCH))
     for o in S["deff"]:
-        dot(pos[o["id"]], TEAM.get(p["defteam"], "#4F2683"), num(o), False)
+        picked = bool(S["thief"]) and t >= CATCH and o["id"] == S["thief"]["id"]
+        dot(pos[o["id"]], TEAM.get(p["defteam"], "#4F2683"), num(o), picked)
 
     qb = next(o for o in S["off"] if o.get("qb"))
     ball, lift = None, 0
@@ -292,6 +311,8 @@ def frame(S, p, base, t):
     elif t < CATCH:
         u = (t - THROW) / (CATCH - THROW)
         ball, lift = mix(positions(S, THROW)[qb["id"]], positions(S, CATCH)[S["carrier"]["id"]], u), 4 * u * (1 - u)
+    elif S["thief"]:
+        ball = pos[S["thief"]["id"]]
     else:
         ball = pos[S["carrier"]["id"]] if S["complete"] else S["carrier"]["path"][-1]
     x, y = xy(ball)
@@ -319,6 +340,9 @@ def frame(S, p, base, t):
             label = f"{S['gain']:+.0f} yds"
     if t >= END - 0.2 and not S["td"] and S["tacklers"]:
         label += " \u00b7 " + ", ".join(f"#{number(S, g)} {S['who'][g][1]}" for g in S["tacklers"])
+    if S["thief"] and t >= CATCH:
+        g = S["thief"]["id"]
+        label = f"Intercepted by #{number(S, g)} {S['who'][g][1]}" + (f" \u00b7 returned {S['thief']['yards']} yds" if t >= END - 0.2 else "")
     tw = d.textlength(label, font=font(19))
     d.rounded_rectangle((405, 14, 425 + tw + 12, 46), 6, fill=fill)
     d.text((421, 30), label, font=font(19), fill="white", anchor="lm")
