@@ -67,11 +67,11 @@ Five windows, so the storyboard is about 4:57 with the default `--minutes 6` (pl
    - Colours: the second team switches to its `alt` colour when the primaries are close; only STL has no logo and shows a colour chip with the abbreviation (put a missing PNG in `C:\Users\k-ble\Desktop\NFL_Elite_Video\logos\<abbr>.png`, lowercase, to fix that).
    - Callout density: if a window is too busy, re-run with `--min-callout-pts 5`.
    - `wp_summary.json`: `calibrated` is true, `projection_flags` is short, `unplaced_starters` is empty.
-6. **Render** (about 5 minutes for 4:57):
+6. **Render** (about 6 minutes). The first mp3 or wav in `output\recap\music\` becomes the soundtrack, repeated with crossfades and faded out; with none there the video is silent:
    ```
    PY -m fdb recap --league 30590 --season 2026 --week 17
    ```
-   Add `--minutes 8` for a longer cut. Check the length with `ffprobe` (somewhat over 297 s at the default; the report's `total_s` is the exact length).
+   Add `--minutes 8` for a longer cut. Check the length with `ffprobe` (about 350 s at the default, including the turning-point animations and the opening and closing cards; the report's `total_s` is the exact length).
 7. **Fact-check, then share.** After the render (and again if MFL posts a score correction, i.e. after a later weekly job, followed by a fresh render):
    ```
    PY tools\recap_check.py 2026 17 output\recap\30590_2026_w17

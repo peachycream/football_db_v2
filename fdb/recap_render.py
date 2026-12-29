@@ -41,6 +41,7 @@ FEED_Y = 222
 CHART = (MX, 215, 1340, H - MY - 40)             # x0, y0, x1, y1
 FEED_X, CARD_W, CARD_H, CARD_GAP = 1384, W - MX - 1384, 110, 12
 TICKER_Y, TICKER_H, TICKER_SPEED, TICKER_TOP = 1034, 46, 110, 3   # below the chart; px per second; players per position
+CROSSFADE, FADE_OUT = 3, 6            # seconds: between repeats of the music, and at the end
 CARD_IN, CARD_OUT = 7.0, 8.0          # opening and closing title cards
 PIVOTS, PIVOT = 5, play_anim.TOTAL + 1.4                            # turning-point reel: plays shown, seconds each
 TICKER_BEST = 5                                   # best starters of the game, ahead of the position lists
@@ -1226,12 +1227,39 @@ def keyframes(P, out_dir):
     return [n for n, _ in shots]
 
 
+def music_track():
+    """the soundtrack: the first mp3 or wav in output/recap/music, else None (the video is silent)."""
+    folder = config.ROOT / "output" / "recap" / "music"
+    return next(iter(sorted(p for p in folder.glob("*") if p.suffix.lower() in (".mp3", ".wav"))), None)
+
+
+def music_args(track, seconds):
+    """ffmpeg arguments for input 0's video plus the track, repeated with crossfades to `seconds` and faded out."""
+    probe = shutil.which("ffprobe")
+    if not probe:
+        raise SystemExit("ffprobe is not on PATH")
+    length = float(subprocess.run([probe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(track)],
+                                  capture_output=True, text=True, check=True).stdout)
+    if length <= 2 * CROSSFADE:
+        raise SystemExit(f"{track.name} is {length:.1f}s; the music must be longer than {2 * CROSSFADE}s")
+    copies = 1 + max(0, math.ceil((seconds - length) / (length - CROSSFADE)))
+    chain, last = [], "1:a"
+    for i in range(2, copies + 1):
+        chain.append(f"[{last}][{i}:a]acrossfade=d={CROSSFADE}[x{i}]")
+        last = f"x{i}"
+    chain.append(f"[{last}]atrim=0:{seconds:.3f},afade=t=out:st={max(0.0, seconds - FADE_OUT):.3f}:d={FADE_OUT}[a]")
+    return ["-i", str(track)] * copies + ["-filter_complex", ";".join(chain), "-map", "0:v", "-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+
+
 def render_mp4(P, out_mp4):
     ff = shutil.which("ffmpeg")
     if not ff:
         raise SystemExit("ffmpeg is not on PATH")
     n = int(round((P.S.out(P.S.total) + CARD_OUT) * FPS))
-    cmd = [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
+    track = music_track()
+    sound = music_args(track, n / FPS) if track else []
+    print(f"  music: {track.name if track else 'none (silent)'}", flush=True)
+    cmd = [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", *sound, "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for k in range(n):
@@ -1239,7 +1267,8 @@ def render_mp4(P, out_mp4):
         if k % (n // 10 or 1) == 0:
             print(f"  frame {k}/{n}", flush=True)
     pr.stdin.close()
-    pr.wait()
+    if pr.wait():
+        raise SystemExit(f"ffmpeg failed writing {out_mp4}")
     return n
 
 
